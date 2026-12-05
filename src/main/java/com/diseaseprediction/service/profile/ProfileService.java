@@ -4,6 +4,7 @@ import com.diseaseprediction.api.model.ConsentRequest;
 import com.diseaseprediction.api.model.CreateProfileRequest;
 import com.diseaseprediction.api.model.Profile;
 import com.diseaseprediction.api.model.Role;
+import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.Patient;
 import com.diseaseprediction.domain.User;
 import com.diseaseprediction.domain.enums.AccessAction;
@@ -153,6 +154,27 @@ public class ProfileService {
             return patient;
         }
         throw ApiProblemException.forbidden();
+    }
+
+    /**
+     * Guard for the doctor inbox (FR-D1). Needs a verified email and a verified doctor account.
+     *
+     * @return the signed-in doctor
+     * @throws ApiProblemException 403 {@code email-not-verified}, {@code profile-required}, {@code
+     *     forbidden} (not a doctor) or {@code doctor-not-verified}
+     */
+    @Transactional(readOnly = true)
+    public Doctor requireVerifiedDoctor() {
+        requireVerifiedEmail(HttpStatus.FORBIDDEN);
+        User user =
+                currentUserService.currentUser().orElseThrow(ApiProblemException::profileRequired);
+        if (!(user instanceof Doctor doctor)) {
+            throw ApiProblemException.forbidden();
+        }
+        if (!doctor.isVerified()) {
+            throw ApiProblemException.doctorNotVerified();
+        }
+        return doctor;
     }
 
     private AuthenticatedIdentity requireVerifiedEmail(HttpStatus status) {

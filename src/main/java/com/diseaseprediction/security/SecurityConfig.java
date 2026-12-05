@@ -67,6 +67,8 @@ public class SecurityConfig {
                                                 "/api/me/consents",
                                                 "/api/assessments")
                                         .hasRole("PATIENT")
+                                        .requestMatchers("/api/doctor/**")
+                                        .hasRole("DOCTOR")
                                         .requestMatchers("/api/me")
                                         .authenticated()
                                         .anyRequest()

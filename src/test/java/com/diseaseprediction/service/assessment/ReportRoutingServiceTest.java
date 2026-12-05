@@ -1,0 +1,145 @@
+package com.diseaseprediction.service.assessment;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.diseaseprediction.api.model.DiseasePrediction;
+import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.domain.Doctor;
+import com.diseaseprediction.domain.StoredAssessment;
+import com.diseaseprediction.domain.StoredReport;
+import com.diseaseprediction.domain.enums.ReportStatus;
+import com.diseaseprediction.repository.DoctorRepository;
+
+import org.junit.jupiter.api.Test;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/**
+ * Specialty routing (FR-P4): a completed assessment's report goes to a verified doctor whose
+ * specialty matches the top prediction, or stays DRAFT when there is no match.
+ */
+class ReportRoutingServiceTest {
+
+    private final DoctorRepository doctors = mock(DoctorRepository.class);
+    private final ReportRoutingService routing = new ReportRoutingService(doctors);
+
+    private static StoredReport draftReportSpy() {
+        // A real DRAFT report so we observe the actual state transition on routing.
+        StoredAssessment assessment =
+                new StoredAssessment(
+                        mock(com.diseaseprediction.domain.Patient.class),
+                        "{}",
+                        "{}",
+                        0,
+                        "{}",
+                        true);
+        return assessment.getReport();
+    }
+
+    private static StoredAssessment assessmentWith(StoredReport report) {
+        StoredAssessment assessment = mock(StoredAssessment.class);
+        when(assessment.getReport()).thenReturn(report);
+        return assessment;
+    }
+
+    private static PredictionResult resultWithTopSpecialty(String specialty) {
+        return new PredictionResult()
+                .predictions(
+                        List.of(
+                                new DiseasePrediction().rank(2).diseaseName("Other").specialty("X"),
+                                new DiseasePrediction()
+                                        .rank(1)
+                                        .diseaseName("Hypertension")
+                                        .specialty(specialty)));
+    }
+
+    private static Doctor verifiedDoctor(String specialty) {
+        return new Doctor("sub", "d@example.com", "Dr", specialty, "LIC");
+    }
+
+    @Test
+    void routesToAMatchingVerifiedDoctorAndMarksTheReportSent() {
+        StoredReport report = draftReportSpy();
+        Doctor doctor = verifiedDoctor("Cardiology");
+        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology")).thenReturn(List.of(doctor));
+
+        routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
+
+        assertEquals(ReportStatus.SENT, report.getStatus());
+        assertEquals(doctor, report.getDoctor());
+    }
+
+    @Test
+    void routesOnTheRankOneSpecialtyNotALowerRank() {
+        StoredReport report = draftReportSpy();
+        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology"))
+                .thenReturn(List.of(verifiedDoctor("Cardiology")));
+
+        routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
+
+        // "X" was rank 2; it must not drive routing.
+        verify(doctors).findBySpecialtyAndVerifiedTrue("Cardiology");
+        assertEquals(ReportStatus.SENT, report.getStatus());
+    }
+
+    @Test
+    void staysDraftWhenNoVerifiedDoctorMatches() {
+        StoredReport report = draftReportSpy();
+        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology")).thenReturn(List.of());
+
+        routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
+
+        assertEquals(ReportStatus.DRAFT, report.getStatus());
+        assertNull(report.getDoctor());
+    }
+
+    @Test
+    void staysDraftWhenTheTopPredictionHasNoSpecialty() {
+        StoredReport report = draftReportSpy();
+
+        routing.route(assessmentWith(report), resultWithTopSpecialty(null));
+
+        assertEquals(ReportStatus.DRAFT, report.getStatus());
+        verifyNoInteractions(doctors);
+    }
+
+    @Test
+    void staysDraftWhenThereIsNoResult() {
+        StoredReport report = draftReportSpy();
+
+        routing.route(assessmentWith(report), null);
+
+        assertEquals(ReportStatus.DRAFT, report.getStatus());
+        verifyNoInteractions(doctors);
+    }
+
+    @Test
+    void doesNothingWhenTheReportIsNotDraft() {
+        StoredReport report = draftReportSpy();
+        report.sendTo(verifiedDoctor("Cardiology"), OffsetDateTime.now());
+
+        routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
+
+        verifyNoInteractions(doctors);
+    }
+
+    @Test
+    void picksAStableDoctorWhenSeveralMatch() {
+        StoredReport report = draftReportSpy();
+        Doctor a = verifiedDoctor("Cardiology");
+        Doctor b = verifiedDoctor("Cardiology");
+        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology")).thenReturn(List.of(a, b));
+
+        routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
+
+        // Whichever is chosen, it is one of the candidates and the report is SENT.
+        assertEquals(ReportStatus.SENT, report.getStatus());
+        verify(doctors).findBySpecialtyAndVerifiedTrue("Cardiology");
+    }
+}

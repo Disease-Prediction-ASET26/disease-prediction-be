@@ -367,8 +367,9 @@ components:
     ReportStatus:
       type: string
       description: >-
-        Status of the report for a specialist. Stays DRAFT until reports can be sent to a
-        doctor (Iteration 12).
+        Status of the report for a specialist. DRAFT until routed; SENT once routed to a
+        matching specialist (FR-P4); OPENED when the doctor opens it; REVIEWED once the
+        doctor has added clinical notes (FR-D1).
       enum:
         - DRAFT
         - SENT
@@ -376,7 +377,10 @@ components:
         - REVIEWED
     ReportSummary:
       type: object
-      description: The report of a stored assessment.
+      description: >-
+        The report of a stored assessment, as the patient sees it. Once a specialist has
+        reviewed it, the doctor's specialty, review time and clinical notes are included so
+        the patient reads the response back (two-way communication).
       required:
         - id
         - status
@@ -394,6 +398,21 @@ components:
           type: string
           format: date-time
           nullable: true
+        doctorSpecialty:
+          type: string
+          nullable: true
+          description: Specialty of the specialist the report was routed to; null until routed.
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the specialist reviewed the report; null until reviewed.
+        clinicalNotes:
+          type: string
+          nullable: true
+          description: >-
+            The specialist's notes for the patient, shown once the report is REVIEWED
+            (two-way communication). Null until then.
     AssessmentSummary:
       type: object
       description: One stored assessment in the patient's list.
@@ -549,6 +568,13 @@ components:
         diseaseName:
           type: string
           description: Name of the predicted disease.
+        specialty:
+          type: string
+          nullable: true
+          description: >-
+            Medical specialty that treats the predicted disease (FR-P4), as mapped by the
+            prediction service, e.g. Cardiology. Used to route the report to a matching
+            specialist. Null when the service did not map one.
         description:
           type: string
           nullable: true

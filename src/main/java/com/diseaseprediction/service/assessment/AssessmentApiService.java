@@ -103,7 +103,8 @@ public class AssessmentApiService {
                         snapshots.write(FollowUpState.start(result)),
                         0,
                         snapshots.write(result),
-                        isFinal(result));
+                        isFinal(result),
+                        result);
         return response(stored.getId(), result);
     }
 
@@ -165,7 +166,8 @@ public class AssessmentApiService {
                 stored.getVersion(),
                 snapshots.write(state.after(result)),
                 snapshots.write(result),
-                isFinal(result));
+                isFinal(result),
+                result);
         return response(stored.getId(), result);
     }
 
@@ -191,7 +193,7 @@ public class AssessmentApiService {
     @OwnedResource(resource = ResourceType.ASSESSMENT, id = "#assessmentId")
     public AssessmentDetail getAssessment(UUID assessmentId) {
         profileService.requirePatient();
-        StoredAssessment stored = history.load(assessmentId);
+        StoredAssessment stored = history.loadWithReport(assessmentId);
         AssessmentInput input = snapshots.readInput(stored.getInput());
         FollowUpState state = snapshots.readState(stored.getFollowUpState());
         StoredReport report = stored.getReport();
@@ -206,12 +208,20 @@ public class AssessmentApiService {
                 .confirmedSymptoms(new ArrayList<>(state.confirmedSymptoms()))
                 .deniedSymptoms(new ArrayList<>(state.deniedSymptoms()))
                 .result(snapshots.readResult(stored.getResult()))
-                .report(
-                        new ReportSummary()
-                                .id(report.getId())
-                                .status(apiReportStatus(report))
-                                .createdAt(report.getCreatedAt())
-                                .sentAt(report.getSentAt()));
+                .report(reportSummary(report));
+    }
+
+    /** The report as the patient reads it, including the doctor's response once reviewed. */
+    private static ReportSummary reportSummary(StoredReport report) {
+        return new ReportSummary()
+                .id(report.getId())
+                .status(apiReportStatus(report))
+                .createdAt(report.getCreatedAt())
+                .sentAt(report.getSentAt())
+                .doctorSpecialty(
+                        report.getDoctor() == null ? null : report.getDoctor().getSpecialty())
+                .reviewedAt(report.getReviewedAt())
+                .clinicalNotes(report.getClinicalNotes());
     }
 
     /** The pre-Iteration 7 loop: the client carries the symptom sets; stored as a new record. */
@@ -242,7 +252,8 @@ public class AssessmentApiService {
                         snapshots.write(state.after(result)),
                         Math.max(roundsUsed, 0),
                         snapshots.write(result),
-                        isFinal(result));
+                        isFinal(result),
+                        result);
         return response(stored.getId(), result);
     }
 
