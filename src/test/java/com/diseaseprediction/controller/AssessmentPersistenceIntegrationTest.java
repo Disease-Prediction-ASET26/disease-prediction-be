@@ -362,9 +362,12 @@ class AssessmentPersistenceIntegrationTest extends AuthenticatedApiTest {
         UUID id = submit(token);
         StoredAssessment stored = history.load(id);
 
-        history.recordFollowUp(id, stored.getVersion(), "{}", null, false);
+        history.recordFollowUp(id, stored.getVersion(), "{}", null, false, null);
 
-        assertThatThrownBy(() -> history.recordFollowUp(id, stored.getVersion(), "{}", null, false))
+        assertThatThrownBy(
+                        () ->
+                                history.recordFollowUp(
+                                        id, stored.getVersion(), "{}", null, false, null))
                 .isInstanceOfSatisfying(
                         ApiProblemException.class,
                         problem -> assertThat(problem.getCode()).isEqualTo("assessment-conflict"));

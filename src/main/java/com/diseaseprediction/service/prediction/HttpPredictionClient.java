@@ -217,6 +217,7 @@ public class HttpPredictionClient implements PredictionClient {
                         .rank(prediction.rank())
                         .probability(prediction.probability())
                         .diseaseName(prediction.diseaseName())
+                        .specialty(prediction.specialty())
                         .description(prediction.description())
                         .precautions(
                                 prediction.precautions() == null
@@ -276,6 +277,7 @@ public class HttpPredictionClient implements PredictionClient {
             int rank,
             @JsonProperty("disease_name") String diseaseName,
             double probability,
+            String specialty,
             String description,
             List<String> precautions,
             AiExplanation explanation) {}

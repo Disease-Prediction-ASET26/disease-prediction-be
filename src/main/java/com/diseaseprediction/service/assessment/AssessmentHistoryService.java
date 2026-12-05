@@ -1,5 +1,6 @@
 package com.diseaseprediction.service.assessment;
 
+import com.diseaseprediction.api.model.PredictionResult;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.repository.PatientRepository;
@@ -16,20 +17,31 @@ import java.util.UUID;
  * Stores and loads assessments (MDD Iteration 7). Each method is one short transaction; callers
  * talk to the prediction service outside of it, so no database transaction waits on a remote call.
  * Ownership is checked before these methods run ({@code @OwnedResource}).
+ *
+ * <p>MDD Iteration 12: when an assessment becomes final, its report is routed to a matching
+ * specialist ({@link ReportRoutingService}) inside the same transaction, so the SENT status and the
+ * doctor link are saved with the assessment.
  */
 @Service
 public class AssessmentHistoryService {
 
     private final StoredAssessmentRepository assessments;
     private final PatientRepository patients;
+    private final ReportRoutingService routing;
 
     public AssessmentHistoryService(
-            StoredAssessmentRepository assessments, PatientRepository patients) {
+            StoredAssessmentRepository assessments,
+            PatientRepository patients,
+            ReportRoutingService routing) {
         this.assessments = assessments;
         this.patients = patients;
+        this.routing = routing;
     }
 
-    /** Stores a new assessment of the patient with its first result and a draft report. */
+    /**
+     * Stores a new assessment of the patient with its first result and a draft report. When the
+     * assessment is already final, routes its report to a matching specialist.
+     */
     @Transactional
     public StoredAssessment create(
             UUID patientId,
@@ -37,7 +49,8 @@ public class AssessmentHistoryService {
             String followUpState,
             int followUpRounds,
             String result,
-            boolean completed) {
+            boolean completed,
+            PredictionResult prediction) {
         StoredAssessment assessment =
                 new StoredAssessment(
                         patients.getReferenceById(patientId),
@@ -46,6 +59,9 @@ public class AssessmentHistoryService {
                         followUpRounds,
                         result,
                         completed);
+        if (completed) {
+            routing.route(assessment, prediction);
+        }
         return assessments.saveAndFlush(assessment);
     }
 
@@ -56,6 +72,19 @@ public class AssessmentHistoryService {
     public StoredAssessment load(UUID assessmentId) {
         return assessments
                 .findById(assessmentId)
+                .orElseThrow(ApiProblemException::assessmentNotFound);
+    }
+
+    /**
+     * One assessment with its report and the report's doctor loaded, for the detail view (so the
+     * doctor's specialty can be read back without a lazy-load outside the transaction).
+     *
+     * @throws ApiProblemException 404 {@code assessment-not-found} if it no longer exists
+     */
+    @Transactional(readOnly = true)
+    public StoredAssessment loadWithReport(UUID assessmentId) {
+        return assessments
+                .findWithReportById(assessmentId)
                 .orElseThrow(ApiProblemException::assessmentNotFound);
     }
 
@@ -72,7 +101,8 @@ public class AssessmentHistoryService {
             long expectedVersion,
             String followUpState,
             String result,
-            boolean completed) {
+            boolean completed,
+            PredictionResult prediction) {
         StoredAssessment assessment = load(assessmentId);
         if (assessment.getVersion() != expectedVersion) {
             throw ApiProblemException.assessmentConflict();
@@ -81,6 +111,9 @@ public class AssessmentHistoryService {
             throw ApiProblemException.assessmentCompleted();
         }
         assessment.recordFollowUp(followUpState, result, completed);
+        if (completed) {
+            routing.route(assessment, prediction);
+        }
         try {
             return assessments.saveAndFlush(assessment);
         } catch (ObjectOptimisticLockingFailureException concurrentAnswer) {

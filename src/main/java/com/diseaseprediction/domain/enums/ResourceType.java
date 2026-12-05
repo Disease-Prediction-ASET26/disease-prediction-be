@@ -4,5 +4,6 @@ package com.diseaseprediction.domain.enums;
 public enum ResourceType {
     PATIENT_PROFILE,
     CONSENT,
-    ASSESSMENT
+    ASSESSMENT,
+    REPORT
 }

@@ -100,13 +100,14 @@ class AssessmentApiServicePersistenceTest {
 
         assertThatThrownBy(() -> service.continueAssessment(answer(open.getId(), "cough", false)))
                 .isInstanceOf(InvalidAssessmentRequestException.class);
-        verify(history, never()).recordFollowUp(any(), anyLong(), any(), any(), anyBoolean());
+        verify(history, never())
+                .recordFollowUp(any(), anyLong(), any(), any(), anyBoolean(), any());
     }
 
     @Test
     void anOlderClientWithoutAnAnswerIsStoredWithItsOwnRounds() {
         StoredAssessment created = stored(FollowUpState.start(null), true);
-        when(history.create(any(), any(), any(), anyInt(), any(), anyBoolean()))
+        when(history.create(any(), any(), any(), anyInt(), any(), anyBoolean(), any()))
                 .thenReturn(created);
         when(prediction.predictFollowUp(anyList(), anyList(), anyInt()))
                 .thenReturn(new PredictionResult().needsFollowUp(true));
@@ -117,7 +118,7 @@ class AssessmentApiServicePersistenceTest {
                         .answer(new FollowupAnswer().symptom(" ").present(true)));
 
         verify(prediction).predictFollowUp(List.of("cough"), List.of(), 0);
-        verify(history).create(any(), any(), any(), eq(0), any(), eq(false));
+        verify(history).create(any(), any(), any(), eq(0), any(), eq(false), any());
     }
 
     @Test
@@ -160,7 +161,10 @@ class AssessmentApiServicePersistenceTest {
     void theHistoryServiceMapsMissingAndConcurrentAssessmentsToProblems() {
         StoredAssessmentRepository repository = mock(StoredAssessmentRepository.class);
         AssessmentHistoryService real =
-                new AssessmentHistoryService(repository, mock(PatientRepository.class));
+                new AssessmentHistoryService(
+                        repository,
+                        mock(PatientRepository.class),
+                        mock(ReportRoutingService.class));
         UUID missing = UUID.randomUUID();
         when(repository.findById(missing)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> real.load(missing))
@@ -170,7 +174,7 @@ class AssessmentApiServicePersistenceTest {
 
         StoredAssessment done = stored(FollowUpState.start(null), true);
         when(repository.findById(done.getId())).thenReturn(Optional.of(done));
-        assertThatThrownBy(() -> real.recordFollowUp(done.getId(), 0, "{}", null, true))
+        assertThatThrownBy(() -> real.recordFollowUp(done.getId(), 0, "{}", null, true, null))
                 .isInstanceOfSatisfying(
                         ApiProblemException.class,
                         problem -> assertThat(problem.getCode()).isEqualTo("assessment-completed"));
@@ -179,7 +183,7 @@ class AssessmentApiServicePersistenceTest {
         when(repository.findById(open.getId())).thenReturn(Optional.of(open));
         when(repository.saveAndFlush(open))
                 .thenThrow(new ObjectOptimisticLockingFailureException(StoredAssessment.class, 1));
-        assertThatThrownBy(() -> real.recordFollowUp(open.getId(), 0, "{}", null, true))
+        assertThatThrownBy(() -> real.recordFollowUp(open.getId(), 0, "{}", null, true, null))
                 .isInstanceOfSatisfying(
                         ApiProblemException.class,
                         problem -> assertThat(problem.getCode()).isEqualTo("assessment-conflict"));
