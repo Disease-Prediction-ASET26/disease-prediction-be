@@ -18,12 +18,16 @@ import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 
 import java.time.OffsetDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
- * The report of one stored assessment, for a specialist (UC1 step 5, FR-D1). Created with the
- * assessment as {@link ReportStatus#DRAFT}. Sending it to a doctor, opening and reviewing it come
- * with the doctor portal (Iteration 12), so this iteration has no status transitions.
+ * The report of one stored assessment, for a specialist (UC1 step 5, FR-D1).
+ *
+ * <p>Lifecycle (MDD Iteration 12): created {@link ReportStatus#DRAFT} with the assessment; routed
+ * to a matching specialist by specialty (FR-P4), which moves it to {@link ReportStatus#SENT}; the
+ * doctor opens it ({@link ReportStatus#OPENED}) and reviews it with clinical notes ({@link
+ * ReportStatus#REVIEWED}). The clinical notes are read back by the patient, closing the loop.
  *
  * <p>Named {@code StoredReport} because {@link Report} is the Iteration 2 analysis class.
  */
@@ -59,12 +63,57 @@ public class StoredReport {
     @Column(name = "sent_at")
     private OffsetDateTime sentAt;
 
+    @Column(name = "reviewed_at")
+    private OffsetDateTime reviewedAt;
+
     /** For JPA only. */
     protected StoredReport() {}
 
     StoredReport(StoredAssessment assessment, OffsetDateTime createdAt) {
         this.assessment = assessment;
         this.createdAt = createdAt;
+    }
+
+    /**
+     * Route the draft report to a specialist and mark it SENT (FR-P4).
+     *
+     * @throws IllegalStateException if the report has already been routed
+     */
+    public void sendTo(Doctor doctor, OffsetDateTime when) {
+        if (status != ReportStatus.DRAFT) {
+            throw new IllegalStateException("Only a DRAFT report can be sent; was " + status);
+        }
+        this.doctor = Objects.requireNonNull(doctor, "doctor");
+        this.sentAt = Objects.requireNonNull(when, "when");
+        this.status = ReportStatus.SENT;
+    }
+
+    /** The specialist opens the report (SENT -> OPENED). A no-op once OPENED or REVIEWED. */
+    public void open() {
+        if (status == ReportStatus.SENT) {
+            this.status = ReportStatus.OPENED;
+        } else if (status == ReportStatus.DRAFT) {
+            throw new IllegalStateException("A DRAFT report has not been sent to a doctor yet.");
+        }
+    }
+
+    /**
+     * The specialist records clinical notes and marks the report REVIEWED (FR-D1). Allowed from
+     * SENT, OPENED or REVIEWED (to update the notes); never from DRAFT.
+     *
+     * @throws IllegalStateException if the report has not been sent to a doctor
+     * @throws IllegalArgumentException if the notes are blank
+     */
+    public void review(String notes, OffsetDateTime when) {
+        if (status == ReportStatus.DRAFT) {
+            throw new IllegalStateException("A DRAFT report has not been sent to a doctor yet.");
+        }
+        if (notes == null || notes.isBlank()) {
+            throw new IllegalArgumentException("Clinical notes must not be blank.");
+        }
+        this.clinicalNotes = notes.strip();
+        this.reviewedAt = Objects.requireNonNull(when, "when");
+        this.status = ReportStatus.REVIEWED;
     }
 
     public UUID getId() {
@@ -93,5 +142,9 @@ public class StoredReport {
 
     public OffsetDateTime getSentAt() {
         return sentAt;
+    }
+
+    public OffsetDateTime getReviewedAt() {
+        return reviewedAt;
     }
 }

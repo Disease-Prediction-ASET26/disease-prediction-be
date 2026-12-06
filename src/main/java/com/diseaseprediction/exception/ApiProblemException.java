@@ -86,6 +86,25 @@ public class ApiProblemException extends RuntimeException {
         return new ApiProblemException(HttpStatus.BAD_REQUEST, "invalid-followup", message);
     }
 
+    /** MDD Iteration 12: the report is gone, or was never routed to this doctor. */
+    public static ApiProblemException reportNotFound() {
+        return new ApiProblemException(
+                HttpStatus.NOT_FOUND,
+                "report-not-found",
+                "No such report exists for this account.");
+    }
+
+    public static ApiProblemException doctorNotVerified() {
+        return new ApiProblemException(
+                HttpStatus.FORBIDDEN,
+                "doctor-not-verified",
+                "This doctor account has not been verified yet.");
+    }
+
+    public static ApiProblemException invalidReview(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, "invalid-review", message);
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

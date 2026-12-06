@@ -1,0 +1,356 @@
+openapi: 3.0.3
+info:
+  title: Disease Prediction Doctor API
+  description: >-
+    Contract-first definition of the specialist-facing REST API (MDD Iteration 12, FR-D1).
+    A verified doctor reviews the reports routed to their specialty (FR-P4): they list their
+    inbox, open a report, and review it by adding clinical notes. The clinical notes then flow
+    back to the patient on their own assessment, closing the loop (two-way communication).
+  version: 1.0.0
+
+servers:
+  - url: /
+    description: Disease Prediction backend
+
+tags:
+  - name: DoctorInbox
+    description: Specialist review of patient reports.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /api/doctor/reports:
+    get:
+      tags:
+        - DoctorInbox
+      summary: List the reports routed to the signed-in doctor.
+      description: >-
+        FR-D1. Returns every report sent to the signed-in specialist (status SENT, OPENED or
+        REVIEWED), newest first. Requires a verified doctor; the doctor is taken from the
+        session token.
+      operationId: listDoctorReports
+      responses:
+        '200':
+          description: The doctor's reports, newest first (may be empty).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DoctorReportSummary'
+        '401':
+          description: >-
+            Missing, invalid, expired or revoked session token (WWW-Authenticate: Bearer).
+        '403':
+          description: >-
+            Not a verified doctor (urn:pocket-doc:problem:forbidden or
+            urn:pocket-doc:problem:doctor-not-verified).
+
+  /api/doctor/reports/{reportId}:
+    get:
+      tags:
+        - DoctorInbox
+      summary: Open one report routed to the signed-in doctor.
+      description: >-
+        FR-D1. Returns the full report, including the patient's symptoms and the prediction
+        result. Opening a SENT report moves it to OPENED. Only the doctor the report was routed
+        to can read it.
+      operationId: openDoctorReport
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoctorReportDetail'
+        '401':
+          description: >-
+            Missing, invalid, expired or revoked session token (WWW-Authenticate: Bearer).
+        '403':
+          description: Not a verified doctor (see GET /api/doctor/reports).
+        '404':
+          description: >-
+            No report with this id was routed to this doctor
+            (urn:pocket-doc:problem:report-not-found).
+
+  /api/doctor/reports/{reportId}/review:
+    post:
+      tags:
+        - DoctorInbox
+      summary: Review a report by adding clinical notes.
+      description: >-
+        FR-D1. The specialist records clinical notes for the patient and moves the report to
+        REVIEWED. The notes flow back to the patient on their own assessment (two-way
+        communication). A report must be OPENED or SENT first; a report already REVIEWED can be
+        re-reviewed to update the notes.
+      operationId: reviewDoctorReport
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewReportRequest'
+      responses:
+        '200':
+          description: Report reviewed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DoctorReportDetail'
+        '400':
+          description: >-
+            The clinical notes were blank (urn:pocket-doc:problem:invalid-review).
+        '401':
+          description: >-
+            Missing, invalid, expired or revoked session token (WWW-Authenticate: Bearer).
+        '403':
+          description: Not a verified doctor (see GET /api/doctor/reports).
+        '404':
+          description: >-
+            No report with this id was routed to this doctor
+            (urn:pocket-doc:problem:report-not-found).
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Hanko session token, sent as "Authorization: Bearer <token>".'
+  schemas:
+    DoctorReportSummary:
+      type: object
+      description: One report in the doctor's inbox.
+      required:
+        - id
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        createdAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+        topDisease:
+          type: string
+          nullable: true
+          description: The most likely disease in the assessment's latest result, if any.
+        specialty:
+          type: string
+          nullable: true
+          description: Specialty the report was routed on (matches the doctor's specialty).
+        highestUrgency:
+          $ref: '#/components/schemas/Urgency'
+          nullable: true
+
+    DoctorReportDetail:
+      type: object
+      description: >-
+        A report as the specialist reviews it, with the patient's symptoms and the prediction
+        result.
+      required:
+        - id
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/ReportStatus'
+        createdAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+          nullable: true
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+        confirmedSymptoms:
+          type: array
+          description: Symptoms known present (the first parse plus every yes).
+          items:
+            type: string
+        deniedSymptoms:
+          type: array
+          description: Symptoms the patient answered no.
+          items:
+            type: string
+        result:
+          $ref: '#/components/schemas/PredictionResult'
+          nullable: true
+        clinicalNotes:
+          type: string
+          nullable: true
+          description: The doctor's own notes so far (null until first reviewed).
+
+    ReviewReportRequest:
+      type: object
+      description: The specialist's clinical notes for the patient.
+      required:
+        - clinicalNotes
+      properties:
+        clinicalNotes:
+          type: string
+          description: Non-blank clinical notes for the patient.
+
+    # The following schemas mirror assessment-api.yaml by name so the Spring generator
+    # reuses the same model classes (com.diseaseprediction.api.model). Keep them identical.
+    ReportStatus:
+      type: string
+      description: >-
+        Status of the report for a specialist. DRAFT until routed; SENT once routed to a
+        matching specialist (FR-P4); OPENED when the doctor opens it; REVIEWED once the
+        doctor has added clinical notes (FR-D1).
+      enum:
+        - DRAFT
+        - SENT
+        - OPENED
+        - REVIEWED
+
+    Urgency:
+      type: string
+      description: >-
+        How urgently the patient needs care, driven by symptoms (never by a disease's
+        precaution text). EMERGENCY = call an ambulance (112) or go to the nearest emergency
+        department now; URGENT = see a doctor promptly today; ADVISORY = worth mentioning.
+        Absent (null) when no red flag fired.
+      enum:
+        - EMERGENCY
+        - URGENT
+        - ADVISORY
+
+    Severity:
+      type: string
+      description: Reported severity of a symptom.
+      enum:
+        - MILD
+        - MODERATE
+        - SEVERE
+
+    PredictionResult:
+      type: object
+      description: >-
+        A prediction result. This is the value the prediction service returns and the
+        backend relays.
+      properties:
+        resultId:
+          type: string
+          format: uuid
+        generatedAt:
+          type: string
+          format: date-time
+        disclaimer:
+          type: string
+        predictions:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiseasePrediction'
+        activeSymptoms:
+          type: array
+          items:
+            type: string
+        needsFollowUp:
+          type: boolean
+        followUp:
+          $ref: '#/components/schemas/FollowUp'
+          nullable: true
+        redFlags:
+          type: array
+          items:
+            $ref: '#/components/schemas/RedFlag'
+        highestUrgency:
+          $ref: '#/components/schemas/Urgency'
+          nullable: true
+
+    RedFlag:
+      type: object
+      description: A red-flag rule that fired for the reported symptoms.
+      properties:
+        name:
+          type: string
+        urgency:
+          $ref: '#/components/schemas/Urgency'
+        message:
+          type: string
+        matchedSymptoms:
+          type: array
+          items:
+            type: string
+
+    FollowUp:
+      type: object
+      description: A yes/no question that would sharpen a low-confidence prediction (FR-P3).
+      properties:
+        symptom:
+          type: string
+        question:
+          type: string
+        topDisease:
+          type: string
+        confidence:
+          type: number
+          format: double
+
+    DiseasePrediction:
+      type: object
+      description: A single ranked disease prediction (FR-P2).
+      properties:
+        rank:
+          type: integer
+          format: int32
+        probability:
+          type: number
+          format: double
+        diseaseName:
+          type: string
+        specialty:
+          type: string
+          nullable: true
+          description: Medical specialty that treats the predicted disease (FR-P4).
+        description:
+          type: string
+          nullable: true
+        precautions:
+          type: array
+          items:
+            type: string
+        explanation:
+          $ref: '#/components/schemas/Explanation'
+
+    Explanation:
+      type: object
+      description: A prediction explanation.
+      properties:
+        summary:
+          type: string
+        contributionWeights:
+          type: object
+          additionalProperties:
+            type: number
+            format: double
