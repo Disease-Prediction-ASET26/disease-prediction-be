@@ -1,6 +1,7 @@
 package com.diseaseprediction.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -10,7 +11,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.domain.AccessAuditEvent;
 import com.diseaseprediction.domain.Doctor;
+import com.diseaseprediction.domain.enums.AccessAction;
+import com.diseaseprediction.domain.enums.AccessOutcome;
+import com.diseaseprediction.domain.enums.ResourceType;
+import com.diseaseprediction.domain.enums.UserRole;
+import com.diseaseprediction.repository.AccessAuditEventRepository;
 import com.diseaseprediction.repository.DoctorRepository;
 import com.diseaseprediction.repository.UserRepository;
 import com.diseaseprediction.security.AuthenticatedApiTest;
@@ -49,6 +56,7 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
 
     @Autowired private UserRepository userRepository;
     @Autowired private DoctorRepository doctorRepository;
+    @Autowired private AccessAuditEventRepository auditEvents;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private TransactionTemplate transactionTemplate;
 
@@ -179,6 +187,54 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
 
         // The DOCTOR role is required; a patient is rejected by the security chain (403).
         perform(get("/api/doctor/reports"), patientToken).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void everyInboxCallIsRecordedInTheAccessAudit() throws Exception {
+        TestTokens doctorSession = TestTokens.token().email("audit-doc@example.com", true);
+        createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");
+        String doctorToken = doctorSession.build();
+        when(predictionClient.predict(any(), any()))
+                .thenReturn(topPrediction("Hypertension", "Cardiology"));
+        UUID reportId = reportId(submitAssessment(onboardPatient(TestTokens.token())));
+
+        perform(get("/api/doctor/reports"), doctorToken).andExpect(status().isOk());
+        perform(get("/api/doctor/reports/" + reportId), doctorToken).andExpect(status().isOk());
+        perform(
+                        post("/api/doctor/reports/" + reportId + "/review")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"clinicalNotes\": \"Start a low-salt diet.\"}"),
+                        doctorToken)
+                .andExpect(status().isOk());
+
+        UUID doctorId =
+                userRepository.findByIdentityId(doctorSession.subjectValue()).orElseThrow().getId();
+        assertThat(auditEvents.findByActorUserIdOrderByOccurredAtAsc(doctorId))
+                .extracting(
+                        AccessAuditEvent::getAction,
+                        AccessAuditEvent::getResourceType,
+                        AccessAuditEvent::getResourceId,
+                        AccessAuditEvent::getOutcome,
+                        AccessAuditEvent::getActorRole)
+                .containsExactly(
+                        tuple(
+                                AccessAction.READ,
+                                ResourceType.REPORT,
+                                null,
+                                AccessOutcome.ALLOWED,
+                                UserRole.DOCTOR),
+                        tuple(
+                                AccessAction.UPDATE,
+                                ResourceType.REPORT,
+                                reportId,
+                                AccessOutcome.ALLOWED,
+                                UserRole.DOCTOR),
+                        tuple(
+                                AccessAction.UPDATE,
+                                ResourceType.REPORT,
+                                reportId,
+                                AccessOutcome.ALLOWED,
+                                UserRole.DOCTOR));
     }
 
     @Test
