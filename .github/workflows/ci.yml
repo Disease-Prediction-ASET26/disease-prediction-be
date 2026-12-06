@@ -21,6 +21,49 @@ concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lint: ${{ steps.scope.outputs.lint }}
+      build: ${{ steps.scope.outputs.build }}
+      unit_test: ${{ steps.scope.outputs.unit_test }}
+      integration_test: ${{ steps.scope.outputs.integration_test }}
+      owasp: ${{ steps.scope.outputs.owasp }}
+      containerize: ${{ steps.scope.outputs.containerize }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: Disease-Prediction-ASET26/disease-prediction-ci
+        ref: a65b68afb7c633b7fa814d12be4ac4b88081429a
+        path: shared-ci
+        persist-credentials: false
+    - uses: ./shared-ci/actions/change-scope
+      id: scope
+      with:
+        event-file: ${{ github.event_path }}
+        event-name: ${{ github.event_name }}
+        ref: ${{ github.ref }}
+        config: |
+          {
+            "all": [".github/workflows/**"],
+            "checks": {
+              "lint": ["src/main/java/**", "src/test/java/**", "pom.xml", "mvnw", ".mvn/**", ".editorconfig"],
+              "build": ["src/**", "pom.xml", "mvnw", ".mvn/**"],
+              "unit_test": ["src/**", "pom.xml", "mvnw", ".mvn/**"],
+              "integration_test": ["src/**", "pom.xml", "mvnw", ".mvn/**"],
+              "owasp": ["pom.xml", "owasp-suppression.xml"],
+              "containerize": ["Dockerfile*", "src/main/**", "pom.xml", "mvnw", ".mvn/**"]
+            },
+            "exclude": {
+              "containerize": ["src/test/**"]
+            }
+          }
   workflow-lint:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed' }}
@@ -38,8 +81,9 @@ jobs:
     permissions:
       contents: read
   lint:
-    if: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ needs.changes.outputs.lint == 'true' && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed') }}
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -54,8 +98,9 @@ jobs:
     - name: Check Java formatting
       run: bash mvnw -B -ntp spotless:check
   build:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ needs.changes.outputs.build == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed' }}
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -78,11 +123,12 @@ jobs:
         retention-days: 3
         if-no-files-found: error
   unit-test:
-    if: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ needs.changes.outputs.unit_test == 'true' && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs:
+    - changes
     - build
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,11 +146,12 @@ jobs:
     - name: Run unit tests
       run: bash mvnw -B -ntp -Dtest=AssessmentControllerTest,FieldEncryptorTest,HttpPredictionClientTest,AssessmentApiServiceTest -Dsurefire.failIfNoSpecifiedTests=true test
   integration-test:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ needs.changes.outputs.integration_test == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs:
+    - changes
     - build
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,6 +187,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs:
+    - changes
     - build
     - unit-test
     - integration-test
@@ -176,9 +224,10 @@ jobs:
       run: |
         bash mvnw -B -ntp test org.sonarsource.scanner.maven:sonar-maven-plugin:5.8.0.7211:sonar -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.qualitygate.wait=true -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
   owasp:
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: ${{ needs.changes.outputs.owasp == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed' }}
     needs:
+    - changes
     - build
     uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/dependency-scan.yml@fcc942bf43906f471e09e61036b265ed68c3bc08 # shared advisory policy
     permissions:
@@ -191,11 +240,11 @@ jobs:
     name: containerize / scan
     if: ${{ !cancelled() && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name
       == github.repository) && github.event.action != 'closed') && !contains(needs.*.result,
-      'failure') && !contains(needs.*.result, 'cancelled') && needs['workflow-lint'].result == 'success' && needs['secret-scan'].result == 'success' && needs['build'].result
-      == 'success' && needs['integration-test'].result == 'success' && needs['owasp'].result == 'success' && (!(vars.SONAR_ENABLED
+      'failure') && !contains(needs.*.result, 'cancelled') && needs['workflow-lint'].result == 'success' && needs['secret-scan'].result == 'success' && needs.changes.outputs.containerize == 'true' && (needs.changes.outputs.lint != 'true' || needs.lint.result == 'success') && (needs.changes.outputs.build != 'true' || needs.build.result == 'success') && (needs.changes.outputs.unit_test != 'true' || needs['unit-test'].result == 'success') && (needs.changes.outputs.integration_test != 'true' || needs['integration-test'].result == 'success') && (needs.changes.outputs.owasp != 'true' || needs.owasp.result == 'success') && (!(vars.SONAR_ENABLED
       == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || needs.sonarqube.result
       == 'success') }}
     needs:
+    - changes
     - workflow-lint
     - secret-scan
     - lint
@@ -204,7 +253,7 @@ jobs:
     - integration-test
     - sonarqube
     - owasp
-    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@232127f9fba5453aac7db4c00f1f9fe8a2014f71 # SemVer image publishing
+    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@a65b68afb7c633b7fa814d12be4ac4b88081429a # automatic SemVer publisher
     permissions:
       contents: read
       packages: write
@@ -216,12 +265,24 @@ jobs:
       gitops-image-name: backend
       version-file: pom.xml
     secrets: inherit
+  release-tag:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.containerize.outputs.release-tag != '' || needs.containerize.outputs.baseline-tag != '') }}
+    needs:
+      - containerize
+    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/release-tag.yml@a65b68afb7c633b7fa814d12be4ac4b88081429a # automatic production tags
+    permissions:
+      contents: write
+    with:
+      release-tag: ${{ needs.containerize.outputs.release-tag }}
+      baseline-tag: ${{ needs.containerize.outputs.baseline-tag }}
+      baseline-sha: ${{ needs.containerize.outputs.baseline-sha }}
   ci:
     if: ${{ always() && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name ==
       github.repository || github.event.pull_request.base.ref == 'main') && github.event.action != 'closed') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs:
+    - changes
     - workflow-lint
     - secret-scan
     - lint
@@ -231,6 +292,7 @@ jobs:
     - sonarqube
     - owasp
     - containerize
+    - release-tag
     steps:
     - name: Require develop promotion to main
       env:
@@ -247,6 +309,5 @@ jobs:
     - uses: Disease-Prediction-ASET26/disease-prediction-ci/actions/ci-summary@98dab4ab6d937d89f49360fe77d5ddae79d9808e # pinned shared action
       with:
         needs: ${{ toJSON(needs) }}
-        disabled: '{"sonarqube": "Main-only. Configure SONAR_HOST_URL, SONAR_PROJECT_KEY, SONAR_TOKEN and enable SONAR_ENABLED."}'
-        enabled: ${{ format('["workflow-lint","secret-scan","lint","build","unit-test","integration-test","owasp","containerize","{0}"]', (vars.SONAR_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
-          github.event_name != 'pull_request') && 'sonarqube' || '') }}
+        disabled: '{"lint":"No matching application files changed on develop.","build":"No matching application files changed on develop.","unit-test":"No matching application files changed on develop.","integration-test":"No matching application files changed on develop.","owasp":"No dependency files changed on develop.","containerize":"No image inputs changed on develop.","sonarqube":"Main-only. Configure SONAR_HOST_URL, SONAR_PROJECT_KEY, SONAR_TOKEN and enable SONAR_ENABLED.","release-tag":"Runs after a production version is published."}'
+        enabled: ${{ format('["changes","workflow-lint","secret-scan"{0}{1}{2}{3}{4}{5}{6}{7}]', needs.changes.outputs.lint == 'true' && ',"lint"' || '', needs.changes.outputs.build == 'true' && ',"build"' || '', needs.changes.outputs.unit_test == 'true' && ',"unit-test"' || '', needs.changes.outputs.integration_test == 'true' && ',"integration-test"' || '', needs.changes.outputs.owasp == 'true' && ',"owasp"' || '', needs.changes.outputs.containerize == 'true' && ',"containerize"' || '', (vars.SONAR_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request') && ',"sonarqube"' || '', (github.event_name == 'push' && github.ref == 'refs/heads/main' && (needs.containerize.outputs.release-tag != '' || needs.containerize.outputs.baseline-tag != '')) && ',"release-tag"' || '') }}
