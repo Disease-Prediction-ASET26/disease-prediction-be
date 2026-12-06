@@ -90,7 +90,8 @@ public class SecurityConfig {
                 .addFilterAfter(sessionCheckFilter, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(
                         new IdentityQuarantineFilter(quarantineProperties),
-                        BearerTokenAuthenticationFilter.class);
+                        BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(new AccountStatusFilter(), BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 }

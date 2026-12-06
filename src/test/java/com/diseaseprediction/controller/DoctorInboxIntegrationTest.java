@@ -12,7 +12,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
 import com.diseaseprediction.domain.AccessAuditEvent;
+import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
+import com.diseaseprediction.domain.User;
 import com.diseaseprediction.domain.enums.AccessAction;
 import com.diseaseprediction.domain.enums.AccessOutcome;
 import com.diseaseprediction.domain.enums.ResourceType;
@@ -238,6 +240,56 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
     }
 
     @Test
+    void aDeactivatedDoctorReceivesNoReports() throws Exception {
+        TestTokens doctorSession = TestTokens.token().email("gone@example.com", true);
+        createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");
+        deactivate(doctorSession.subjectValue());
+
+        when(predictionClient.predict(any(), any()))
+                .thenReturn(topPrediction("Hypertension", "Cardiology"));
+        UUID assessmentId = submitAssessment(onboardPatient(TestTokens.token()));
+
+        // MDD Iteration 12c: the only cardiologist is deactivated, so the report stays DRAFT.
+        assertThat(reportStatus(assessmentId)).isEqualTo("DRAFT");
+    }
+
+    @Test
+    void aDeactivatedPatientsReportsLeaveTheInboxUntilReactivation() throws Exception {
+        TestTokens doctorSession = TestTokens.token().email("inbox@example.com", true);
+        createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");
+        String doctorToken = doctorSession.build();
+        when(predictionClient.predict(any(), any()))
+                .thenReturn(topPrediction("Hypertension", "Cardiology"));
+        TestTokens patientSession = TestTokens.token();
+        UUID reportId = reportId(submitAssessment(onboardPatient(patientSession)));
+
+        Administrator admin = deactivate(patientSession.subjectValue());
+
+        // MDD Iteration 12c: hidden from the list, and opening it is a 404 like a foreign report.
+        perform(get("/api/doctor/reports"), doctorToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        perform(get("/api/doctor/reports/" + reportId), doctorToken)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type").value("urn:pocket-doc:problem:report-not-found"));
+        perform(
+                        post("/api/doctor/reports/" + reportId + "/review")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"clinicalNotes\": \"Notes\"}"),
+                        doctorToken)
+                .andExpect(status().isNotFound());
+        // The data is kept: the report is still routed to the doctor.
+        assertThat(reportStatus(reportIdAssessment(reportId))).isEqualTo("SENT");
+
+        reactivate(patientSession.subjectValue(), admin);
+
+        perform(get("/api/doctor/reports"), doctorToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(reportId.toString()));
+    }
+
+    @Test
     void reviewingWithBlankNotesIsRejected() throws Exception {
         TestTokens doctorSession = TestTokens.token().email("doc2@example.com", true);
         createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");
@@ -280,6 +332,36 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
                                 doctor.getId());
                     }
                 });
+    }
+
+    /** Deactivates an account through the domain; the admin endpoints come in a later step. */
+    private Administrator deactivate(String identityId) {
+        return transactionTemplate.execute(
+                ignored -> {
+                    String adminIdentity = UUID.randomUUID().toString();
+                    Administrator admin =
+                            userRepository.saveAndFlush(
+                                    new Administrator(
+                                            adminIdentity, adminIdentity + "@example.com", "A"));
+                    User user = userRepository.findByIdentityId(identityId).orElseThrow();
+                    user.deactivate("Test deactivation", admin);
+                    userRepository.save(user);
+                    return admin;
+                });
+    }
+
+    private void reactivate(String identityId, Administrator admin) {
+        transactionTemplate.executeWithoutResult(
+                ignored -> {
+                    User user = userRepository.findByIdentityId(identityId).orElseThrow();
+                    user.reactivate(admin);
+                    userRepository.save(user);
+                });
+    }
+
+    private UUID reportIdAssessment(UUID reportId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT assessment_id FROM reports WHERE id = ?", UUID.class, reportId);
     }
 
     private String onboardPatient(TestTokens session) throws Exception {

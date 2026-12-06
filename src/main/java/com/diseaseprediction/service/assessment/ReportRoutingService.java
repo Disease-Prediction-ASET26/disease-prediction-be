@@ -5,6 +5,7 @@ import com.diseaseprediction.api.model.PredictionResult;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
+import com.diseaseprediction.domain.enums.AccountStatus;
 import com.diseaseprediction.domain.enums.ReportStatus;
 import com.diseaseprediction.repository.DoctorRepository;
 
@@ -86,11 +87,13 @@ public class ReportRoutingService {
     }
 
     /**
-     * A verified doctor in the specialty, chosen by the lowest user id so routing is deterministic.
-     * Returns null when no verified doctor matches.
+     * An active, verified doctor in the specialty, chosen by the lowest user id so routing is
+     * deterministic. Returns null when no active, verified doctor matches.
      */
     private Doctor pickDoctor(String specialty) {
-        List<Doctor> candidates = doctorRepository.findBySpecialtyAndVerifiedTrue(specialty);
+        List<Doctor> candidates =
+                doctorRepository.findBySpecialtyAndVerifiedTrueAndStatus(
+                        specialty, AccountStatus.ACTIVE);
         return candidates.stream()
                 .min(Comparator.comparing(Doctor::getId, Comparator.nullsLast(idOrder())))
                 .orElse(null);

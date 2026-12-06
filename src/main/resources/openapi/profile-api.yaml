@@ -134,7 +134,8 @@ components:
         The user may not do this: no profile yet (urn:pocket-doc:problem:profile-required),
         no verified primary email (urn:pocket-doc:problem:email-not-verified),
         no active consent (urn:pocket-doc:problem:consent-required), a quarantined identity
-        (urn:pocket-doc:problem:account-quarantined), or the wrong role
+        (urn:pocket-doc:problem:account-quarantined), a deactivated
+        account (urn:pocket-doc:problem:account-deactivated), or the wrong role
         (urn:pocket-doc:problem:forbidden).
       content:
         application/problem+json:
@@ -155,6 +156,14 @@ components:
         - PATIENT
         - DOCTOR
         - ADMIN
+    AccountStatus:
+      type: string
+      description: >-
+        DEACTIVATED accounts are blocked by an administrator; every request except GET /api/me
+        is refused with urn:pocket-doc:problem:account-deactivated.
+      enum:
+        - ACTIVE
+        - DEACTIVATED
     Profile:
       type: object
       required:
@@ -163,6 +172,7 @@ components:
         - fullName
         - role
         - consentGranted
+        - status
       properties:
         id:
           type: string
@@ -181,6 +191,13 @@ components:
         consentGranted:
           type: boolean
           description: True when the latest consent entry is a grant. Always false for non-patients.
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        doctorVerified:
+          type: boolean
+          description: >-
+            Doctors only: true once an administrator has verified the licence. Only verified
+            doctors receive reports.
     CreateProfileRequest:
       type: object
       required:

@@ -192,10 +192,16 @@ public class ProfileService {
                         .email(user.getEmail())
                         .fullName(user.getFullName())
                         .role(Role.fromValue(user.getRole().name()))
-                        .consentGranted(false);
+                        .consentGranted(false)
+                        .status(
+                                com.diseaseprediction.api.model.AccountStatus.fromValue(
+                                        user.getStatus().name()));
         if (user instanceof Patient patient) {
             profile.dateOfBirth(patient.getDateOfBirth())
                     .consentGranted(patient.hasActiveConsent());
+        }
+        if (user instanceof Doctor doctor) {
+            profile.doctorVerified(doctor.isVerified());
         }
         return profile;
     }

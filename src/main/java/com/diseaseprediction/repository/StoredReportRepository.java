@@ -1,6 +1,7 @@
 package com.diseaseprediction.repository;
 
 import com.diseaseprediction.domain.StoredReport;
+import com.diseaseprediction.domain.enums.AccountStatus;
 
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -14,15 +15,22 @@ import java.util.UUID;
 public interface StoredReportRepository extends JpaRepository<StoredReport, UUID> {
 
     /**
-     * The reports routed to one doctor, newest first, with their assessment and doctor loaded.
-     * DRAFT reports are never in a doctor's inbox: they have no doctor.
+     * The reports routed to one doctor whose patient has the given account status, newest first,
+     * with their assessment and doctor loaded. DRAFT reports are never in a doctor's inbox: they
+     * have no doctor. The inbox asks for {@code ACTIVE}: a deactivated patient's reports are hidden
+     * (MDD Iteration 12c).
      */
     @EntityGraph(attributePaths = {"assessment", "doctor"})
-    List<StoredReport> findByDoctorIdOrderByCreatedAtDesc(UUID doctorId);
+    List<StoredReport> findByDoctorIdAndAssessmentPatientStatusOrderByCreatedAtDesc(
+            UUID doctorId, AccountStatus patientStatus);
 
-    /** One report, only if it was routed to this doctor, with its assessment and doctor loaded. */
+    /**
+     * One report, only if it was routed to this doctor and its patient has the given account
+     * status, with its assessment and doctor loaded.
+     */
     @EntityGraph(attributePaths = {"assessment", "doctor"})
-    Optional<StoredReport> findByIdAndDoctorId(UUID id, UUID doctorId);
+    Optional<StoredReport> findByIdAndDoctorIdAndAssessmentPatientStatus(
+            UUID id, UUID doctorId, AccountStatus patientStatus);
 
     /** The doctor a report was routed to, without loading the report's data. */
     @Query("SELECT r.doctor.id FROM StoredReport r WHERE r.id = :id")
