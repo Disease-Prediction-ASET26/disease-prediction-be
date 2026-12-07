@@ -6,12 +6,14 @@ import com.diseaseprediction.api.model.AuditAction;
 import com.diseaseprediction.api.model.AuditOutcome;
 import com.diseaseprediction.api.model.AuditPage;
 import com.diseaseprediction.api.model.AuditResourceType;
+import com.diseaseprediction.api.model.CacheStats;
 import com.diseaseprediction.service.admin.AdminQueryService;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -40,6 +42,11 @@ public class AdminAuditController implements AdminAuditApi {
         return ResponseEntity.ok(
                 adminQueryService.auditEvents(
                         actorUserId, action, resourceType, outcome, from, to, page, size));
+    }
+
+    @Override
+    public ResponseEntity<List<CacheStats>> listCacheStats() {
+        return ResponseEntity.ok(adminQueryService.caches());
     }
 
     @Override

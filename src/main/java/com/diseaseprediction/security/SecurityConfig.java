@@ -1,6 +1,5 @@
 package com.diseaseprediction.security;
 
-import com.diseaseprediction.repository.UserRepository;
 import com.diseaseprediction.security.hanko.HankoProperties;
 import com.diseaseprediction.security.hanko.HankoSessionCheckFilter;
 import com.diseaseprediction.security.hanko.HankoSessionClient;
@@ -36,13 +35,13 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain apiSecurityFilterChain(
             HttpSecurity http,
-            UserRepository userRepository,
+            IdentityDirectory identityDirectory,
             HankoSessionClient hankoSessionClient,
             HankoProperties hankoProperties,
             IdentityQuarantineProperties quarantineProperties)
             throws Exception {
         RoleAuthoritiesConverter roleAuthoritiesConverter =
-                new RoleAuthoritiesConverter(userRepository);
+                new RoleAuthoritiesConverter(identityDirectory);
         ProblemAuthenticationEntryPoint entryPoint = new ProblemAuthenticationEntryPoint();
         ProblemAccessDeniedHandler accessDeniedHandler = new ProblemAccessDeniedHandler();
         HankoSessionCheckFilter sessionCheckFilter =

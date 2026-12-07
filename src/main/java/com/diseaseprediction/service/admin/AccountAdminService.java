@@ -2,6 +2,7 @@ package com.diseaseprediction.service.admin;
 
 import com.diseaseprediction.api.model.AdminUser;
 import com.diseaseprediction.api.model.DeactivateUserRequest;
+import com.diseaseprediction.cache.EvictCache;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredReport;
@@ -12,6 +13,7 @@ import com.diseaseprediction.domain.enums.ResourceType;
 import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.repository.StoredReportRepository;
 import com.diseaseprediction.repository.UserRepository;
+import com.diseaseprediction.security.IdentityDirectory;
 import com.diseaseprediction.security.access.AuditedAccess;
 import com.diseaseprediction.service.assessment.ReportRoutingService;
 
@@ -65,6 +67,7 @@ public class AccountAdminService {
      * @throws ApiProblemException 400 {@code invalid-deactivation}, 404 {@code user-not-found}, 409
      *     {@code self-deactivation}, {@code last-admin} or {@code account-status-unchanged}
      */
+    @EvictCache(cache = IdentityDirectory.CACHE, key = "@identityDirectory.identityIdOf(#userId)")
     @AuditedAccess(
             action = AccessAction.UPDATE,
             resource = ResourceType.USER_ACCOUNT,
@@ -99,6 +102,7 @@ public class AccountAdminService {
      *
      * @throws ApiProblemException 404 {@code user-not-found}, 409 {@code account-status-unchanged}
      */
+    @EvictCache(cache = IdentityDirectory.CACHE, key = "@identityDirectory.identityIdOf(#userId)")
     @AuditedAccess(
             action = AccessAction.UPDATE,
             resource = ResourceType.USER_ACCOUNT,
