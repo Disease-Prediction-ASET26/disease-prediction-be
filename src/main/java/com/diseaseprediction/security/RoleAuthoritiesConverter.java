@@ -1,8 +1,5 @@
 package com.diseaseprediction.security;
 
-import com.diseaseprediction.domain.User;
-import com.diseaseprediction.repository.UserRepository;
-
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -28,10 +25,11 @@ public class RoleAuthoritiesConverter implements Converter<Jwt, JwtAuthenticatio
     /** Marks a deactivated account; it grants nothing. */
     public static final String DEACTIVATED_AUTHORITY = "ACCOUNT_DEACTIVATED";
 
-    private final UserRepository userRepository;
+    private final IdentityDirectory identities;
 
-    public RoleAuthoritiesConverter(UserRepository userRepository) {
-        this.userRepository = userRepository;
+    /** The directory is cached (bonus AOP component), so most requests skip the database. */
+    public RoleAuthoritiesConverter(IdentityDirectory identities) {
+        this.identities = identities;
     }
 
     @Override
@@ -40,17 +38,17 @@ public class RoleAuthoritiesConverter implements Converter<Jwt, JwtAuthenticatio
         List<GrantedAuthority> authorities =
                 subject == null
                         ? List.of()
-                        : userRepository
-                                .findByIdentityId(subject)
+                        : identities
+                                .find(subject)
                                 .<List<GrantedAuthority>>map(RoleAuthoritiesConverter::authorities)
                                 .orElse(List.of());
         return new JwtAuthenticationToken(jwt, authorities, subject);
     }
 
-    private static List<GrantedAuthority> authorities(User user) {
-        if (!user.isActive()) {
+    private static List<GrantedAuthority> authorities(IdentitySnapshot identity) {
+        if (!identity.isActive()) {
             return List.of(new SimpleGrantedAuthority(DEACTIVATED_AUTHORITY));
         }
-        return List.of(new SimpleGrantedAuthority(ROLE_PREFIX + user.getRole().name()));
+        return List.of(new SimpleGrantedAuthority(ROLE_PREFIX + identity.role().name()));
     }
 }

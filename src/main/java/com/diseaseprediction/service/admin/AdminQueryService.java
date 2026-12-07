@@ -8,8 +8,10 @@ import com.diseaseprediction.api.model.AuditEvent;
 import com.diseaseprediction.api.model.AuditOutcome;
 import com.diseaseprediction.api.model.AuditPage;
 import com.diseaseprediction.api.model.AuditResourceType;
+import com.diseaseprediction.api.model.CacheStats;
 import com.diseaseprediction.api.model.Role;
 import com.diseaseprediction.api.model.UserPage;
+import com.diseaseprediction.cache.CacheRegistry;
 import com.diseaseprediction.domain.AccessAuditEvent;
 import com.diseaseprediction.domain.User;
 import com.diseaseprediction.domain.enums.AccessAction;
@@ -49,16 +51,19 @@ public class AdminQueryService {
     private final UserRepository userRepository;
     private final AccessAuditEventRepository auditEvents;
     private final JdbcTemplate jdbcTemplate;
+    private final CacheRegistry cacheRegistry;
 
     public AdminQueryService(
             CurrentAdministrator currentAdministrator,
             UserRepository userRepository,
             AccessAuditEventRepository auditEvents,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            CacheRegistry cacheRegistry) {
         this.currentAdministrator = currentAdministrator;
         this.userRepository = userRepository;
         this.auditEvents = auditEvents;
         this.jdbcTemplate = jdbcTemplate;
+        this.cacheRegistry = cacheRegistry;
     }
 
     /**
@@ -189,6 +194,28 @@ public class AdminQueryService {
                                 .assessmentsLast7Days(rs.getLong(7))
                                 .unroutedReports(rs.getLong(8))
                                 .deniedAccessesLast7Days(rs.getLong(9)));
+    }
+
+    /** Counters of the method caches of this instance (bonus AOP component); no personal data. */
+    public List<CacheStats> caches() {
+        currentAdministrator.require();
+        return cacheRegistry.statistics().stream()
+                .map(
+                        stats ->
+                                new CacheStats()
+                                        .name(stats.name())
+                                        .ttlSeconds(stats.ttl().toSeconds())
+                                        .maxSize(stats.maxSize())
+                                        .size(stats.size())
+                                        .hits(stats.hits())
+                                        .misses(stats.misses())
+                                        .hitRate(stats.hitRate())
+                                        .expiredOrEvictedBySize(stats.expiredOrEvictedBySize())
+                                        .localEvictions(stats.localEvictions())
+                                        .remoteEvictions(stats.remoteEvictions())
+                                        .resets(stats.resets())
+                                        .stalePutsRejected(stats.stalePutsRejected()))
+                .toList();
     }
 
     private static boolean matches(User user, String search) {
