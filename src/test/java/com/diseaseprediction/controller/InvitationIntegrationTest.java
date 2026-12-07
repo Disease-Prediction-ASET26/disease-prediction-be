@@ -421,6 +421,24 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
     }
 
     @Test
+    void invitationEmailMustBeABareMailboxAddress() throws Exception {
+        String admin = adminToken();
+        Long invitationCount =
+                jdbcTemplate.queryForObject("SELECT count(*) FROM user_invitations", Long.class);
+
+        perform(
+                        post("/api/admin/invitations")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(adminInvite("Mara <" + uniqueEmail("admin") + ">")),
+                        admin)
+                .andExpect(status().isBadRequest());
+
+        verify(emailSender, never()).send(any());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM user_invitations", Long.class))
+                .isEqualTo(invitationCount);
+    }
+
+    @Test
     void aFailedEmailKeepsTheInvitationPending() throws Exception {
         doThrow(new EmailDeliveryException("down", null)).when(emailSender).send(any());
         String email = uniqueEmail("doctor");
