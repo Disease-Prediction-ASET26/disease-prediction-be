@@ -255,6 +255,11 @@ public class InvitationService {
             userRepository.saveAndFlush(user);
             invitation.accept(user.getId(), now);
             invitations.saveAndFlush(invitation);
+            if (user instanceof Doctor doctor) {
+                events.publishEvent(
+                        new DoctorAwaitingVerification(
+                                doctor.getId(), doctor.getFullName(), doctor.getSpecialty()));
+            }
         } catch (DataIntegrityViolationException concurrentProfile) {
             // identity_id or license_number is unique: a parallel request won.
             throw ApiProblemException.accountExists();

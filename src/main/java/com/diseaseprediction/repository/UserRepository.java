@@ -6,6 +6,7 @@ import com.diseaseprediction.domain.enums.UserRole;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -18,4 +19,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     /** Whether an account with this role and status exists, e.g. an active administrator. */
     boolean existsByRoleAndStatus(UserRole role, AccountStatus status);
+
+    /** E.g. the active administrators, to tell them a doctor waits for verification. */
+    List<User> findByRoleAndStatus(UserRole role, AccountStatus status);
 }

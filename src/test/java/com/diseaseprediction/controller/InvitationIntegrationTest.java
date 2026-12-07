@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -143,6 +144,60 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
                 .andExpect(jsonPath("$.fullName").value("Mara Pop"));
 
         perform(get("/api/admin/invitations"), newAdmin.build()).andExpect(status().isOk());
+    }
+
+    @Test
+    void theAdministratorsAreToldWhenADoctorWaitsForVerification() throws Exception {
+        TestTokens adminSession = TestTokens.token();
+        createAdmin(adminSession);
+        String adminEmail = adminSession.subjectValue() + "@example.com";
+        TestTokens goneSession = TestTokens.token();
+        UUID gone = createAdmin(goneSession);
+        String goneEmail = goneSession.subjectValue() + "@example.com";
+        jdbcTemplate.update("UPDATE users SET status = 'DEACTIVATED' WHERE id = ?", gone);
+        String email = uniqueEmail("doctor");
+        invite(adminSession.build(), doctorInvite(email, "Neurology"));
+        String token = tokenFrom(lastEmail());
+        clearInvocations(emailSender);
+
+        perform(accept(token, "LIC-SECRET-42"), TestTokens.token().email(email, true).build())
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
+        verify(emailSender, atLeastOnce()).send(sent.capture());
+        assertThat(sent.getAllValues())
+                .allSatisfy(
+                        message ->
+                                assertThat(message.subject())
+                                        .isEqualTo("A doctor is waiting for verification"));
+        assertThat(sent.getAllValues())
+                .extracting(EmailMessage::to)
+                .contains(adminEmail)
+                .doesNotContain(goneEmail, email);
+        EmailMessage toAdmin =
+                sent.getAllValues().stream()
+                        .filter(message -> message.to().equals(adminEmail))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(toAdmin.text())
+                .contains("Dr Ana Ionescu (Neurology)")
+                .contains("http://localhost:5173/admin/doctors")
+                .doesNotContain("LIC-SECRET-42");
+    }
+
+    @Test
+    void anAcceptedAdministratorInvitationNotifiesNobody() throws Exception {
+        String email = uniqueEmail("admin");
+        invite(adminToken(), adminInvite(email));
+        String token = tokenFrom(lastEmail());
+        clearInvocations(emailSender);
+
+        perform(
+                        acceptBody("{\"token\": \"" + token + "\"}"),
+                        TestTokens.token().email(email, true).build())
+                .andExpect(status().isCreated());
+
+        verify(emailSender, never()).send(any());
     }
 
     @Test

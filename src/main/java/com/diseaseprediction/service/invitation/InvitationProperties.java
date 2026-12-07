@@ -49,7 +49,12 @@ public record InvitationProperties(
 
     /** The link for one token, without a trailing slash problem. */
     public String linkFor(String token) {
+        return pageUrl("invite/" + token);
+    }
+
+    /** A page of the web app, e.g. {@code admin/doctors}. */
+    public String pageUrl(String path) {
         String base = appUrl.toString();
-        return (base.endsWith("/") ? base : base + "/") + "invite/" + token;
+        return (base.endsWith("/") ? base : base + "/") + path;
     }
 }
