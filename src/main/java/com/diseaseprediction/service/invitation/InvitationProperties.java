@@ -1,8 +1,5 @@
 package com.diseaseprediction.service.invitation;
 
-import jakarta.mail.internet.AddressException;
-import jakarta.mail.internet.InternetAddress;
-
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
@@ -38,11 +35,12 @@ public record InvitationProperties(
                         : bootstrapAdminEmail.strip();
         if (bootstrapAdminEmail != null) {
             try {
-                new InternetAddress(bootstrapAdminEmail, true);
-            } catch (AddressException invalid) {
+                bootstrapAdminEmail = EmailAddressValidator.requireBareMailbox(bootstrapAdminEmail);
+            } catch (IllegalArgumentException invalid) {
                 throw new IllegalArgumentException(
                         "app.invitations.bootstrap-admin-email (ADMIN_BOOTSTRAP_EMAIL) is not a"
-                                + " valid address");
+                                + " valid bare email address",
+                        invalid);
             }
         }
     }

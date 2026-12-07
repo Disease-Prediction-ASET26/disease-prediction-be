@@ -427,6 +427,7 @@ components:
           type: string
           format: email
           maxLength: 320
+          description: A single bare mailbox address; display names and address lists are not accepted.
         fullName:
           type: string
           minLength: 1

@@ -28,9 +28,6 @@ import com.diseaseprediction.security.access.AuditedAccess;
 import com.diseaseprediction.service.admin.CurrentAdministrator;
 import com.diseaseprediction.service.profile.ProfileService;
 
-import jakarta.mail.internet.AddressException;
-import jakarta.mail.internet.InternetAddress;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -69,7 +66,6 @@ public class InvitationService {
     /** Key of the PostgreSQL advisory lock that serialises bootstrap across replicas. */
     private static final long BOOTSTRAP_LOCK_KEY = 0x506f636b6574L; // "Pocket"
 
-    private static final int MAX_EMAIL_LENGTH = 320;
     private static final int MAX_NAME_LENGTH = 255;
     private static final int MAX_LICENSE_LENGTH = 64;
 
@@ -374,16 +370,11 @@ public class InvitationService {
     }
 
     private static String validEmail(String email) {
-        String value = email == null ? "" : email.strip();
-        if (value.isEmpty() || value.length() > MAX_EMAIL_LENGTH) {
-            throw ApiProblemException.invalidInvitation("A valid email address is required.");
-        }
         try {
-            new InternetAddress(value, true);
-        } catch (AddressException invalid) {
+            return EmailAddressValidator.requireBareMailbox(email);
+        } catch (IllegalArgumentException invalid) {
             throw ApiProblemException.invalidInvitation("A valid email address is required.");
         }
-        return value;
     }
 
     private static String validName(String name) {
