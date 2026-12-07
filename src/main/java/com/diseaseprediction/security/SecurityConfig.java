@@ -62,6 +62,10 @@ public class SecurityConfig {
                                         // Error pages for already-checked requests (e.g. a 502).
                                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                                         .permitAll()
+                                        // MDD Iteration 12c: the sign-in page asks what an
+                                        // invitation is for before the invitee has a session.
+                                        .requestMatchers(HttpMethod.POST, "/api/invitations/lookup")
+                                        .permitAll()
                                         .requestMatchers(
                                                 HttpMethod.POST,
                                                 "/api/me/consents",
@@ -69,6 +73,8 @@ public class SecurityConfig {
                                         .hasRole("PATIENT")
                                         .requestMatchers("/api/doctor/**")
                                         .hasRole("DOCTOR")
+                                        .requestMatchers("/api/admin/**")
+                                        .hasRole("ADMIN")
                                         .requestMatchers("/api/me")
                                         .authenticated()
                                         .anyRequest()
@@ -90,7 +96,8 @@ public class SecurityConfig {
                 .addFilterAfter(sessionCheckFilter, BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(
                         new IdentityQuarantineFilter(quarantineProperties),
-                        BearerTokenAuthenticationFilter.class);
+                        BearerTokenAuthenticationFilter.class)
+                .addFilterAfter(new AccountStatusFilter(), BearerTokenAuthenticationFilter.class);
         return http.build();
     }
 }

@@ -11,6 +11,7 @@ import com.diseaseprediction.domain.enums.AccessAction;
 import com.diseaseprediction.domain.enums.ResourceType;
 import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.repository.PatientRepository;
+import com.diseaseprediction.repository.UserInvitationRepository;
 import com.diseaseprediction.repository.UserRepository;
 import com.diseaseprediction.security.AuthenticatedIdentity;
 import com.diseaseprediction.security.CurrentUserService;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
 /**
@@ -35,14 +37,17 @@ public class ProfileService {
     private final CurrentUserService currentUserService;
     private final UserRepository userRepository;
     private final PatientRepository patientRepository;
+    private final UserInvitationRepository invitations;
 
     public ProfileService(
             CurrentUserService currentUserService,
             UserRepository userRepository,
-            PatientRepository patientRepository) {
+            PatientRepository patientRepository,
+            UserInvitationRepository invitations) {
         this.currentUserService = currentUserService;
         this.userRepository = userRepository;
         this.patientRepository = patientRepository;
+        this.invitations = invitations;
     }
 
     /**
@@ -77,6 +82,14 @@ public class ProfileService {
         AuthenticatedIdentity identity = requireVerifiedEmail(HttpStatus.BAD_REQUEST);
         if (userRepository.findByIdentityId(identity.subject()).isPresent()) {
             throw ApiProblemException.profileExists();
+        }
+        // MDD Iteration 12c: an invited doctor or administrator must not end up as a patient.
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        if (invitations
+                .findPendingByEmail(identity.email())
+                .filter(invitation -> invitation.isUsable(now))
+                .isPresent()) {
+            throw ApiProblemException.invitationPending();
         }
         if (!Boolean.TRUE.equals(request.getConsentGranted())) {
             throw ApiProblemException.consentRequired(HttpStatus.BAD_REQUEST);
@@ -185,17 +198,24 @@ public class ProfileService {
         return identity;
     }
 
-    private static Profile toProfile(User user) {
+    /** The API view of a user's own profile; also used when an invitation creates the profile. */
+    public static Profile toProfile(User user) {
         Profile profile =
                 new Profile()
                         .id(user.getId())
                         .email(user.getEmail())
                         .fullName(user.getFullName())
                         .role(Role.fromValue(user.getRole().name()))
-                        .consentGranted(false);
+                        .consentGranted(false)
+                        .status(
+                                com.diseaseprediction.api.model.AccountStatus.fromValue(
+                                        user.getStatus().name()));
         if (user instanceof Patient patient) {
             profile.dateOfBirth(patient.getDateOfBirth())
                     .consentGranted(patient.hasActiveConsent());
+        }
+        if (user instanceof Doctor doctor) {
+            profile.doctorVerified(doctor.isVerified());
         }
         return profile;
     }

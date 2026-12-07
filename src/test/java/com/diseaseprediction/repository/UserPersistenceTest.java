@@ -2,17 +2,21 @@ package com.diseaseprediction.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 
 import com.diseaseprediction.TestcontainersConfiguration;
+import com.diseaseprediction.domain.AccountStatusEvent;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Consent;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.Patient;
 import com.diseaseprediction.domain.User;
+import com.diseaseprediction.domain.enums.AccountStatus;
 import com.diseaseprediction.domain.enums.UserRole;
 import com.diseaseprediction.security.FieldEncryptor;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceException;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -175,6 +179,64 @@ class UserPersistenceTest {
         Patient reloaded = patientRepository.findById(patient.getId()).orElseThrow();
         assertThat(reloaded.getFullName()).isEqualTo("Elena Ionescu");
         assertThat(reloaded.getDateOfBirth()).isEqualTo(LocalDate.of(1985, 3, 14));
+    }
+
+    @Test
+    void accountStatusAndItsHistoryAreStoredWithAnEncryptedReason() {
+        Administrator admin =
+                userRepository.saveAndFlush(
+                        new Administrator("kc-status-admin", "sa@example.com", "Status Admin"));
+        Patient patient =
+                patientRepository.saveAndFlush(
+                        new Patient("kc-status", "s@example.com", "S", null));
+        assertThat(rawColumn("users", "status", "id", patient.getId())).isEqualTo("ACTIVE");
+
+        patient.deactivate("Sent abusive messages", admin);
+        patientRepository.saveAndFlush(patient);
+        patient.reactivate(admin);
+        patientRepository.saveAndFlush(patient);
+        entityManager.clear();
+
+        assertThat(rawColumn("users", "status", "id", patient.getId())).isEqualTo("ACTIVE");
+        assertThat(countRows("account_status_events", "user_id", patient.getId())).isEqualTo(2);
+        String rawReason =
+                (String)
+                        entityManager
+                                .createNativeQuery(
+                                        "SELECT reason FROM account_status_events WHERE user_id"
+                                                + " = :id AND status = 'DEACTIVATED'")
+                                .setParameter("id", patient.getId())
+                                .getSingleResult();
+        assertThat(rawReason).startsWith("v1:").doesNotContain("abusive");
+
+        Patient reloaded = patientRepository.findById(patient.getId()).orElseThrow();
+        assertThat(reloaded.getStatusEvents())
+                .extracting(
+                        AccountStatusEvent::getStatus,
+                        AccountStatusEvent::getReason,
+                        AccountStatusEvent::getChangedBy)
+                .containsExactly(
+                        tuple(AccountStatus.DEACTIVATED, "Sent abusive messages", admin.getId()),
+                        tuple(AccountStatus.ACTIVE, null, admin.getId()));
+    }
+
+    @Test
+    void aDeactivationWithoutAReasonIsRejectedByTheDatabase() {
+        Patient patient =
+                patientRepository.saveAndFlush(
+                        new Patient("kc-no-reason", "n@example.com", "N", null));
+
+        assertThatThrownBy(
+                        () ->
+                                entityManager
+                                        .createNativeQuery(
+                                                "INSERT INTO account_status_events (id, user_id,"
+                                                        + " status, changed_at) VALUES"
+                                                        + " (gen_random_uuid(), :id,"
+                                                        + " 'DEACTIVATED', now())")
+                                        .setParameter("id", patient.getId())
+                                        .executeUpdate())
+                .isInstanceOf(PersistenceException.class);
     }
 
     private String rawColumn(String table, String column, String idColumn, UUID id) {

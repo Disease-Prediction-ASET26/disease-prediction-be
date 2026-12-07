@@ -45,7 +45,7 @@ paths:
         '403':
           description: >-
             Not a patient with a verified email (urn:pocket-doc:problem:profile-required,
-            email-not-verified, account-quarantined or forbidden).
+            email-not-verified, account-quarantined, account-deactivated or forbidden).
     post:
       tags:
         - Assessments
@@ -83,7 +83,8 @@ paths:
             (urn:pocket-doc:problem:profile-required), no verified primary email
             (urn:pocket-doc:problem:email-not-verified), consent not granted
             (urn:pocket-doc:problem:consent-required), a quarantined identity
-            (urn:pocket-doc:problem:account-quarantined), or another role
+            (urn:pocket-doc:problem:account-quarantined), a deactivated
+            account (urn:pocket-doc:problem:account-deactivated), or another role
             (urn:pocket-doc:problem:forbidden).
         '422':
           description: The prediction service could not identify a supported symptom.

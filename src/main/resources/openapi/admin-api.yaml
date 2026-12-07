@@ -1,0 +1,676 @@
+openapi: 3.0.3
+info:
+  title: Disease Prediction Admin API
+  description: >-
+    Contract-first definition of the administrator API (MDD Iteration 12c, docs repo
+    mdd/iteration12c/). Administrators invite doctors and other administrators by email. The
+    invitee gets a single-use link; accepting it needs that link and a Hanko session whose
+    verified email matches the invitation (POST /api/me/invitation in profile-api.yaml). Every
+    endpoint requires the ADMIN role, and every call is recorded in the access audit.
+    Administrators also manage accounts (deactivate, reactivate, verify doctors) and read the
+    user list, the access audit and an overview. Responses never contain health data
+    (symptoms, predictions, reports, clinical notes) or invitation tokens.
+  version: 1.0.0
+servers:
+  - url: /
+    description: Disease Prediction backend
+tags:
+  - name: AdminInvitations
+    description: Invitations for doctors and administrators.
+  - name: AdminUsers
+    description: Accounts, their status and doctor verification.
+  - name: AdminAudit
+    description: The access audit and the overview counts.
+security:
+  - bearerAuth: []
+paths:
+  /api/admin/invitations:
+    post:
+      tags:
+        - AdminInvitations
+      summary: Invite a doctor or an administrator.
+      description: >-
+        Saves a pending invitation that expires after the configured validity (7 days by
+        default) and, after the transaction commits, emails the single-use link. A failed email
+        leaves the invitation pending; resend it. Doctors need a specialty, administrators must
+        not have one. An expired pending invitation for the same email is revoked first.
+      operationId: createInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationRequest'
+      responses:
+        '201':
+          description: Invitation saved. The token is only in the email.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '400':
+          description: Invalid input (urn:pocket-doc:problem:invalid-invitation).
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: >-
+            Not an administrator (urn:pocket-doc:problem:forbidden) or a deactivated account
+            (urn:pocket-doc:problem:account-deactivated).
+        '409':
+          description: >-
+            The email already has an account (urn:pocket-doc:problem:account-exists) or a
+            pending invitation (urn:pocket-doc:problem:invitation-exists).
+    get:
+      tags:
+        - AdminInvitations
+      summary: List invitations, newest first.
+      operationId: listInvitations
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only invitations in this status.
+          schema:
+            $ref: '#/components/schemas/InvitationStatus'
+      responses:
+        '200':
+          description: The invitations (may be empty).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invitation'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+  /api/admin/invitations/{invitationId}/resend:
+    post:
+      tags:
+        - AdminInvitations
+      summary: Send a pending or expired invitation again.
+      description: >-
+        Issues a new token and a new expiry and emails the new link. The old link stops
+        working.
+      operationId: resendInvitation
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '200':
+          description: Invitation pending again with a new expiry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such invitation (urn:pocket-doc:problem:invitation-not-found).
+        '409':
+          description: >-
+            Already accepted or revoked (urn:pocket-doc:problem:invitation-not-pending).
+  /api/admin/invitations/{invitationId}/revoke:
+    post:
+      tags:
+        - AdminInvitations
+      summary: Revoke a pending or expired invitation.
+      operationId: revokeInvitation
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '200':
+          description: Invitation revoked; its link no longer works.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such invitation (urn:pocket-doc:problem:invitation-not-found).
+        '409':
+          description: >-
+            Already accepted or revoked (urn:pocket-doc:problem:invitation-not-pending).
+  /api/admin/users:
+    get:
+      tags:
+        - AdminUsers
+      summary: List accounts, newest first.
+      description: >-
+        Names are stored encrypted, so the search text is matched in the application against
+        the name and the email, ignoring case.
+      operationId: listUsers
+      parameters:
+        - name: role
+          in: query
+          required: false
+          schema:
+            $ref: 'profile-api.yaml#/components/schemas/Role'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: 'profile-api.yaml#/components/schemas/AccountStatus'
+        - name: q
+          in: query
+          required: false
+          description: Part of the name or the email.
+          schema:
+            type: string
+            maxLength: 100
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: One page of accounts.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+  /api/admin/users/{userId}/deactivate:
+    post:
+      tags:
+        - AdminUsers
+      summary: Block an account; its data is kept.
+      description: >-
+        Every request of the account except GET /api/me is refused afterwards. A doctor's SENT
+        and OPENED reports go to another active, verified doctor of the same specialty, or back
+        to DRAFT when there is none; REVIEWED reports stay with them. An administrator cannot
+        deactivate their own account, and the last active administrator stays active.
+      operationId: deactivateUser
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeactivateUserRequest'
+      responses:
+        '200':
+          description: Account deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '400':
+          description: Missing or too long reason (urn:pocket-doc:problem:invalid-deactivation).
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such account (urn:pocket-doc:problem:user-not-found).
+        '409':
+          description: >-
+            Your own account (urn:pocket-doc:problem:self-deactivation), the last active
+            administrator (urn:pocket-doc:problem:last-admin) or already deactivated
+            (urn:pocket-doc:problem:account-status-unchanged).
+  /api/admin/users/{userId}/reactivate:
+    post:
+      tags:
+        - AdminUsers
+      summary: Unblock a deactivated account.
+      description: >-
+        A doctor's reports that were handed on while they were deactivated are not given back.
+      operationId: reactivateUser
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: Account active again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such account (urn:pocket-doc:problem:user-not-found).
+        '409':
+          description: Already active (urn:pocket-doc:problem:account-status-unchanged).
+  /api/admin/doctors/{userId}/verify:
+    post:
+      tags:
+        - AdminUsers
+      summary: Mark a doctor's licence as checked.
+      description: >-
+        Only verified doctors receive reports. Verifying an already verified doctor changes
+        nothing.
+      operationId: verifyDoctor
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: The doctor, verified.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUser'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such account (urn:pocket-doc:problem:user-not-found).
+        '409':
+          description: The account is not a doctor (urn:pocket-doc:problem:not-a-doctor).
+  /api/admin/audit-events:
+    get:
+      tags:
+        - AdminAudit
+      summary: Read the access audit, newest first.
+      description: >-
+        Rows hold ids, codes and roles only, never names, emails or health data. Reading the
+        audit is audited too.
+      operationId: listAuditEvents
+      parameters:
+        - name: actorUserId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AuditAction'
+        - name: resourceType
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AuditResourceType'
+        - name: outcome
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AuditOutcome'
+        - name: from
+          in: query
+          required: false
+          description: Only events at or after this time.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: false
+          description: Only events before this time.
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: One page of audit events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+  /api/admin/overview:
+    get:
+      tags:
+        - AdminAudit
+      summary: Counts for the admin dashboard.
+      operationId: getAdminOverview
+      responses:
+        '200':
+          description: The counts; no personal data.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOverview'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Hanko session token, sent as "Authorization: Bearer <token>".'
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      required: false
+      description: Zero-based page number.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    InvitationRole:
+      type: string
+      enum:
+        - DOCTOR
+        - ADMIN
+    InvitationStatus:
+      type: string
+      description: >-
+        EXPIRED is not stored: it is a PENDING invitation whose expiresAt has passed.
+      enum:
+        - PENDING
+        - EXPIRED
+        - ACCEPTED
+        - REVOKED
+    Specialty:
+      type: string
+      description: >-
+        The specialties of the prediction service (prediction_service/specialty.py). Report
+        routing compares them exactly, so the list must change with the service's list.
+      enum:
+        - Allergy & Immunology
+        - Cardiology
+        - Dermatology
+        - Endocrinology
+        - Gastroenterology
+        - General Medicine
+        - Hepatology
+        - Infectious Disease
+        - Neurology
+        - Orthopedics
+        - Pulmonology
+        - Rheumatology
+        - Urology
+        - Vascular Surgery
+    CreateInvitationRequest:
+      type: object
+      required:
+        - email
+        - fullName
+        - role
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 255
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        specialty:
+          $ref: '#/components/schemas/Specialty'
+    Invitation:
+      type: object
+      required:
+        - id
+        - email
+        - fullName
+        - role
+        - status
+        - createdAt
+        - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        specialty:
+          $ref: '#/components/schemas/Specialty'
+        status:
+          $ref: '#/components/schemas/InvitationStatus'
+        invitedBy:
+          type: string
+          format: uuid
+          nullable: true
+          description: The administrator who invited; empty for the bootstrap invitation.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        acceptedAt:
+          type: string
+          format: date-time
+          nullable: true
+        acceptedUserId:
+          type: string
+          format: uuid
+          nullable: true
+    AdminUser:
+      type: object
+      description: An account as the administrator sees it. No health data.
+      required:
+        - id
+        - email
+        - fullName
+        - role
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          $ref: 'profile-api.yaml#/components/schemas/Role'
+        status:
+          $ref: 'profile-api.yaml#/components/schemas/AccountStatus'
+        createdAt:
+          type: string
+          format: date-time
+        statusReason:
+          type: string
+          nullable: true
+          description: Why the account is deactivated; empty while active.
+        statusChangedAt:
+          type: string
+          format: date-time
+          nullable: true
+        specialty:
+          type: string
+          nullable: true
+          description: Doctors only.
+        licenseNumber:
+          type: string
+          nullable: true
+          description: Doctors only.
+        doctorVerified:
+          type: boolean
+          nullable: true
+          description: Doctors only.
+    UserPage:
+      type: object
+      required:
+        - items
+        - page
+        - size
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminUser'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+          format: int64
+    DeactivateUserRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Shown to administrators only.
+    AuditAction:
+      type: string
+      enum:
+        - READ
+        - CREATE
+        - UPDATE
+    AuditResourceType:
+      type: string
+      enum:
+        - PATIENT_PROFILE
+        - CONSENT
+        - ASSESSMENT
+        - REPORT
+        - INVITATION
+        - USER_ACCOUNT
+        - ACCESS_AUDIT
+    AuditOutcome:
+      type: string
+      enum:
+        - ALLOWED
+        - DENIED
+        - FAILED
+    AuditEvent:
+      type: object
+      required:
+        - id
+        - occurredAt
+        - action
+        - resourceType
+        - outcome
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        actorUserId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Empty when the caller had no profile or no session.
+        actorRole:
+          $ref: 'profile-api.yaml#/components/schemas/Role'
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        resourceType:
+          $ref: '#/components/schemas/AuditResourceType'
+        resourceId:
+          type: string
+          format: uuid
+          nullable: true
+        outcome:
+          $ref: '#/components/schemas/AuditOutcome'
+        reasonCode:
+          type: string
+          nullable: true
+    AuditPage:
+      type: object
+      required:
+        - items
+        - page
+        - size
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        page:
+          type: integer
+        size:
+          type: integer
+        total:
+          type: integer
+          format: int64
+    AdminOverview:
+      type: object
+      required:
+        - activePatients
+        - verifiedDoctors
+        - unverifiedDoctors
+        - activeAdministrators
+        - deactivatedAccounts
+        - pendingInvitations
+        - assessmentsLast7Days
+        - unroutedReports
+        - deniedAccessesLast7Days
+      properties:
+        activePatients:
+          type: integer
+          format: int64
+        verifiedDoctors:
+          type: integer
+          format: int64
+          description: Active and verified, so they receive reports.
+        unverifiedDoctors:
+          type: integer
+          format: int64
+          description: Active doctors waiting for verification.
+        activeAdministrators:
+          type: integer
+          format: int64
+        deactivatedAccounts:
+          type: integer
+          format: int64
+        pendingInvitations:
+          type: integer
+          format: int64
+          description: Pending and not expired.
+        assessmentsLast7Days:
+          type: integer
+          format: int64
+        unroutedReports:
+          type: integer
+          format: int64
+          description: >-
+            Completed assessments whose report is still DRAFT, usually because no verified doctor
+            has the specialty.
+        deniedAccessesLast7Days:
+          type: integer
+          format: int64

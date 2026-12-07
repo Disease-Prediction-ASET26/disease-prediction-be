@@ -5,6 +5,7 @@ import com.diseaseprediction.api.model.PredictionResult;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
+import com.diseaseprediction.domain.enums.AccountStatus;
 import com.diseaseprediction.domain.enums.ReportStatus;
 import com.diseaseprediction.repository.DoctorRepository;
 
@@ -65,6 +66,23 @@ public class ReportRoutingService {
         report.sendTo(doctor, now());
     }
 
+    /**
+     * MDD Iteration 12c: the report's doctor was deactivated before reviewing it. Another active,
+     * verified doctor of the same specialty takes it over; with none, it returns to DRAFT. Call
+     * after the deactivation is flushed, so the deactivated doctor is not picked again.
+     *
+     * @return true if another doctor took it over
+     */
+    public boolean handOn(StoredReport report, String specialty, OffsetDateTime when) {
+        Doctor other = pickDoctor(specialty);
+        if (other == null) {
+            report.returnToDraft();
+            return false;
+        }
+        report.handOverTo(other, when);
+        return true;
+    }
+
     /** The specialty of the rank-1 prediction, or null when it has none. */
     private static String topSpecialty(PredictionResult result) {
         if (result == null || result.getPredictions() == null) {
@@ -86,11 +104,13 @@ public class ReportRoutingService {
     }
 
     /**
-     * A verified doctor in the specialty, chosen by the lowest user id so routing is deterministic.
-     * Returns null when no verified doctor matches.
+     * An active, verified doctor in the specialty, chosen by the lowest user id so routing is
+     * deterministic. Returns null when no active, verified doctor matches.
      */
     private Doctor pickDoctor(String specialty) {
-        List<Doctor> candidates = doctorRepository.findBySpecialtyAndVerifiedTrue(specialty);
+        List<Doctor> candidates =
+                doctorRepository.findBySpecialtyAndVerifiedTrueAndStatus(
+                        specialty, AccountStatus.ACTIVE);
         return candidates.stream()
                 .min(Comparator.comparing(Doctor::getId, Comparator.nullsLast(idOrder())))
                 .orElse(null);
