@@ -156,6 +156,39 @@ public class ApiProblemException extends RuntimeException {
                 "Another doctor account already uses this licence number.");
     }
 
+    /** MDD Iteration 12c: account administration. */
+    public static ApiProblemException userNotFound() {
+        return new ApiProblemException(
+                HttpStatus.NOT_FOUND, "user-not-found", "No such account exists.");
+    }
+
+    public static ApiProblemException selfDeactivation() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "self-deactivation",
+                "You cannot deactivate your own account. Ask another administrator.");
+    }
+
+    public static ApiProblemException lastAdmin() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "last-admin",
+                "The last active administrator cannot be deactivated.");
+    }
+
+    public static ApiProblemException accountStatusUnchanged(String message) {
+        return new ApiProblemException(HttpStatus.CONFLICT, "account-status-unchanged", message);
+    }
+
+    public static ApiProblemException invalidDeactivation(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, "invalid-deactivation", message);
+    }
+
+    public static ApiProblemException notADoctor() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT, "not-a-doctor", "This account is not a doctor.");
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

@@ -66,6 +66,23 @@ public class ReportRoutingService {
         report.sendTo(doctor, now());
     }
 
+    /**
+     * MDD Iteration 12c: the report's doctor was deactivated before reviewing it. Another active,
+     * verified doctor of the same specialty takes it over; with none, it returns to DRAFT. Call
+     * after the deactivation is flushed, so the deactivated doctor is not picked again.
+     *
+     * @return true if another doctor took it over
+     */
+    public boolean handOn(StoredReport report, String specialty, OffsetDateTime when) {
+        Doctor other = pickDoctor(specialty);
+        if (other == null) {
+            report.returnToDraft();
+            return false;
+        }
+        report.handOverTo(other, when);
+        return true;
+    }
+
     /** The specialty of the rank-1 prediction, or null when it has none. */
     private static String topSpecialty(PredictionResult result) {
         if (result == null || result.getPredictions() == null) {

@@ -88,6 +88,39 @@ public class StoredReport {
         this.status = ReportStatus.SENT;
     }
 
+    /**
+     * MDD Iteration 12c: the report's doctor was deactivated before reviewing it, so another
+     * specialist takes it over; it is SENT again, also when the first doctor had opened it.
+     *
+     * @throws IllegalStateException unless the report is SENT or OPENED
+     */
+    public void handOverTo(Doctor other, OffsetDateTime when) {
+        requireAwaitingReview();
+        this.doctor = Objects.requireNonNull(other, "other");
+        this.sentAt = Objects.requireNonNull(when, "when");
+        this.status = ReportStatus.SENT;
+    }
+
+    /**
+     * MDD Iteration 12c: the report's doctor was deactivated and no other specialist matches, so
+     * the report waits as a DRAFT again.
+     *
+     * @throws IllegalStateException unless the report is SENT or OPENED
+     */
+    public void returnToDraft() {
+        requireAwaitingReview();
+        this.doctor = null;
+        this.sentAt = null;
+        this.status = ReportStatus.DRAFT;
+    }
+
+    private void requireAwaitingReview() {
+        if (status != ReportStatus.SENT && status != ReportStatus.OPENED) {
+            throw new IllegalStateException(
+                    "Only a SENT or OPENED report can change doctor; was " + status);
+        }
+    }
+
     /** The specialist opens the report (SENT -> OPENED). A no-op once OPENED or REVIEWED. */
     public void open() {
         if (status == ReportStatus.SENT) {

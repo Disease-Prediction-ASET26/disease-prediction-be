@@ -22,6 +22,7 @@ import com.diseaseprediction.repository.UserRepository;
 import com.diseaseprediction.security.AuthenticatedIdentity;
 import com.diseaseprediction.security.CurrentUserService;
 import com.diseaseprediction.security.access.AuditedAccess;
+import com.diseaseprediction.service.admin.CurrentAdministrator;
 import com.diseaseprediction.service.profile.ProfileService;
 
 import jakarta.mail.internet.AddressException;
@@ -76,6 +77,7 @@ public class InvitationService {
     private final ApplicationEventPublisher events;
     private final InvitationProperties properties;
     private final JdbcTemplate jdbcTemplate;
+    private final CurrentAdministrator currentAdministrator;
 
     public InvitationService(
             UserInvitationRepository invitations,
@@ -84,7 +86,8 @@ public class InvitationService {
             CurrentUserService currentUserService,
             ApplicationEventPublisher events,
             InvitationProperties properties,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            CurrentAdministrator currentAdministrator) {
         this.invitations = invitations;
         this.userRepository = userRepository;
         this.doctorRepository = doctorRepository;
@@ -92,6 +95,7 @@ public class InvitationService {
         this.events = events;
         this.properties = properties;
         this.jdbcTemplate = jdbcTemplate;
+        this.currentAdministrator = currentAdministrator;
     }
 
     /**
@@ -335,12 +339,7 @@ public class InvitationService {
     }
 
     private Administrator requireAdmin() {
-        return currentUserService
-                .currentUser()
-                .filter(Administrator.class::isInstance)
-                .filter(User::isActive)
-                .map(Administrator.class::cast)
-                .orElseThrow(ApiProblemException::forbidden);
+        return currentAdministrator.require();
     }
 
     private static String validEmail(String email) {
