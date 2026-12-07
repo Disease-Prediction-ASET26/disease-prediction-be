@@ -64,6 +64,9 @@ public class InvitationEmailListener {
                 Open this link and sign in with this email address (%s):
                 %s
 
+                New to Pocket Doc? Choose "Create account" and use this email address. You will
+                get a code by email to confirm it.
+
                 %s
 
                 The link works once and expires on %s.

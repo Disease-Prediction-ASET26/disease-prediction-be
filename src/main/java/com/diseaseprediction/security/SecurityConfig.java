@@ -62,6 +62,10 @@ public class SecurityConfig {
                                         // Error pages for already-checked requests (e.g. a 502).
                                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                                         .permitAll()
+                                        // MDD Iteration 12c: the sign-in page asks what an
+                                        // invitation is for before the invitee has a session.
+                                        .requestMatchers(HttpMethod.POST, "/api/invitations/lookup")
+                                        .permitAll()
                                         .requestMatchers(
                                                 HttpMethod.POST,
                                                 "/api/me/consents",

@@ -3,8 +3,11 @@ package com.diseaseprediction.service.invitation;
 import com.diseaseprediction.api.model.AcceptInvitationRequest;
 import com.diseaseprediction.api.model.CreateInvitationRequest;
 import com.diseaseprediction.api.model.Invitation;
+import com.diseaseprediction.api.model.InvitationLookupRequest;
+import com.diseaseprediction.api.model.InvitationPreview;
 import com.diseaseprediction.api.model.InvitationRole;
 import com.diseaseprediction.api.model.Profile;
+import com.diseaseprediction.api.model.Role;
 import com.diseaseprediction.api.model.Specialty;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
@@ -188,6 +191,29 @@ public class InvitationService {
         UserInvitation invitation = pendingInvitation(invitationId);
         invitation.revoke();
         return toApi(invitations.saveAndFlush(invitation), now());
+    }
+
+    /**
+     * What an invitation link is for, before the invitee signs in: role, email and expiry only.
+     *
+     * @throws ApiProblemException 400 {@code invitation-invalid} unless the token is usable
+     */
+    @AuditedAccess(action = AccessAction.READ, resource = ResourceType.INVITATION)
+    @Transactional(readOnly = true)
+    public InvitationPreview lookup(InvitationLookupRequest request) {
+        if (request == null || request.getToken() == null || request.getToken().isBlank()) {
+            throw ApiProblemException.invitationInvalid();
+        }
+        OffsetDateTime now = now();
+        UserInvitation invitation =
+                invitations
+                        .findByTokenHash(InvitationToken.hash(request.getToken().strip()))
+                        .filter(found -> found.isUsable(now))
+                        .orElseThrow(ApiProblemException::invitationInvalid);
+        return new InvitationPreview()
+                .role(Role.fromValue(invitation.getRole().name()))
+                .email(invitation.getEmail())
+                .expiresAt(invitation.getExpiresAt());
     }
 
     /**

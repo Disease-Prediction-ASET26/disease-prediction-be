@@ -116,6 +116,37 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /api/invitations/lookup:
+    post:
+      tags:
+        - Profile
+      summary: What an invitation link is for, before signing in.
+      description: >-
+        MDD Iteration 12c. Public, so the sign-in page can tell an invitee which email to use and
+        whether to create an account. Returns the role, the invited email and the expiry only.
+        The token is sent in the body, never in a URL. Unknown, used, revoked and expired tokens
+        all return invitation-invalid.
+      operationId: lookupInvitation
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationLookupRequest'
+      responses:
+        '200':
+          description: The invitation can still be accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPreview'
+        '400':
+          description: Not a usable invitation (urn:pocket-doc:problem:invitation-invalid).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/me/invitation:
     post:
       tags:
@@ -271,6 +302,30 @@ components:
         consentGranted:
           type: boolean
           description: Must be true. Consent is required before any health data is processed.
+    InvitationLookupRequest:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 128
+    InvitationPreview:
+      type: object
+      required:
+        - role
+        - email
+        - expiresAt
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+        email:
+          type: string
+          description: The address to sign in with.
+        expiresAt:
+          type: string
+          format: date-time
     AcceptInvitationRequest:
       type: object
       required:

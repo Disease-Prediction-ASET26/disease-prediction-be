@@ -146,6 +146,35 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
     }
 
     @Test
+    void theLookupTellsAnInviteeTheRoleAndEmailWithoutASession() throws Exception {
+        String email = uniqueEmail("doctor");
+        invite(adminToken(), doctorInvite(email, "Cardiology"));
+        EmailMessage sent = lastEmail();
+        String token = tokenFrom(sent);
+        assertThat(sent.text()).contains("Create account");
+
+        mockMvc.perform(lookup(token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("DOCTOR"))
+                .andExpect(jsonPath("$.email").value(email))
+                .andExpect(jsonPath("$.expiresAt").isNotEmpty())
+                .andExpect(jsonPath("$.fullName").doesNotExist())
+                .andExpect(jsonPath("$.specialty").doesNotExist());
+
+        mockMvc.perform(lookup("x".repeat(43)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value(PROBLEM + "invitation-invalid"));
+
+        perform(
+                        accept(token, "LIC-" + UUID.randomUUID()),
+                        TestTokens.token().email(email, true).build())
+                .andExpect(status().isCreated());
+        mockMvc.perform(lookup(token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.type").value(PROBLEM + "invitation-invalid"));
+    }
+
+    @Test
     void anInvitedEmailCannotOnboardAsAPatient() throws Exception {
         String admin = adminToken();
         String email = uniqueEmail("doctor");
@@ -506,6 +535,12 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
 
     private static MockHttpServletRequestBuilder accept(String token, String license) {
         return acceptBody("{\"token\": \"" + token + "\", \"licenseNumber\": \"" + license + "\"}");
+    }
+
+    private static MockHttpServletRequestBuilder lookup(String token) {
+        return post("/api/invitations/lookup")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"token\": \"" + token + "\"}");
     }
 
     private static MockHttpServletRequestBuilder acceptBody(String body) {

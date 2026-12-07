@@ -4,6 +4,8 @@ import com.diseaseprediction.api.ProfileApi;
 import com.diseaseprediction.api.model.AcceptInvitationRequest;
 import com.diseaseprediction.api.model.ConsentRequest;
 import com.diseaseprediction.api.model.CreateProfileRequest;
+import com.diseaseprediction.api.model.InvitationLookupRequest;
+import com.diseaseprediction.api.model.InvitationPreview;
 import com.diseaseprediction.api.model.Profile;
 import com.diseaseprediction.service.invitation.InvitationService;
 import com.diseaseprediction.service.profile.ProfileService;
@@ -36,6 +38,12 @@ public class ProfileController implements ProfileApi {
     public ResponseEntity<Profile> createProfile(CreateProfileRequest createProfileRequest) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(profileService.createPatientProfile(createProfileRequest));
+    }
+
+    /** MDD Iteration 12c: what an invitation link is for, before signing in (public). */
+    @Override
+    public ResponseEntity<InvitationPreview> lookupInvitation(InvitationLookupRequest request) {
+        return ResponseEntity.ok(invitationService.lookup(request));
     }
 
     /** MDD Iteration 12c: create the profile from an invitation (doctor or administrator). */
