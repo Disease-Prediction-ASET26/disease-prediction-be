@@ -146,6 +146,27 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
     }
 
     @Test
+    void anInvitedEmailCannotOnboardAsAPatient() throws Exception {
+        String admin = adminToken();
+        String email = uniqueEmail("doctor");
+        UUID id = invite(admin, doctorInvite(email, "Cardiology"));
+        TestTokens invitee = TestTokens.token().email(email, true);
+
+        perform(
+                        post("/api/me")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"fullName\": \"Ana\", \"consentGranted\": true}"),
+                        invitee.build())
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.type").value(PROBLEM + "invitation-pending"));
+        assertThat(userRepository.findByIdentityId(invitee.subjectValue())).isEmpty();
+
+        // Once the invitation is revoked, the address can onboard as a patient again.
+        perform(post("/api/admin/invitations/" + id + "/revoke"), admin).andExpect(status().isOk());
+        onboardPatient(invitee);
+    }
+
+    @Test
     void anotherVerifiedEmailCannotUseTheLink() throws Exception {
         String email = uniqueEmail("doctor");
         UUID id = invite(adminToken(), doctorInvite(email, "Neurology"));
@@ -285,9 +306,8 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
         String license = "LIC-" + UUID.randomUUID();
         String first = uniqueEmail("doctor");
         invite(admin, doctorInvite(first, "Hepatology"));
-        perform(
-                        accept(tokenFrom(lastEmail()), license),
-                        TestTokens.token().email(first, true).build())
+        TestTokens firstDoctor = TestTokens.token().email(first, true);
+        perform(accept(tokenFrom(lastEmail()), license), firstDoctor.build())
                 .andExpect(status().isCreated());
 
         String second = uniqueEmail("doctor");
@@ -302,9 +322,7 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
                 .andExpect(jsonPath("$.type").value(PROBLEM + "invalid-profile"));
 
         // An account that already has a profile cannot take an invitation.
-        TestTokens patient = TestTokens.token().email(second, true);
-        onboardPatient(patient);
-        perform(accept(token, "LIC-" + UUID.randomUUID()), patient.build())
+        perform(accept(token, "LIC-" + UUID.randomUUID()), firstDoctor.build())
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type").value(PROBLEM + "account-exists"));
     }

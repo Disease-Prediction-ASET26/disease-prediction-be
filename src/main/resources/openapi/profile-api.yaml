@@ -78,7 +78,10 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: A profile already exists (urn:pocket-doc:problem:profile-exists).
+          description: >-
+            A profile already exists (urn:pocket-doc:problem:profile-exists), or the email has a
+            pending invitation, which must be accepted with POST /api/me/invitation instead
+            (urn:pocket-doc:problem:invitation-pending).
           content:
             application/problem+json:
               schema:

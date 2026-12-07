@@ -149,6 +149,15 @@ public class ApiProblemException extends RuntimeException {
                 "Sign in with the email address the invitation was sent to.");
     }
 
+    /** Patient onboarding for an email that has a usable invitation: accept it instead. */
+    public static ApiProblemException invitationPending() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "invitation-pending",
+                "This email address has a pending invitation. Open the link in the invitation"
+                        + " email to accept it.");
+    }
+
     public static ApiProblemException licenseNumberTaken() {
         return new ApiProblemException(
                 HttpStatus.CONFLICT,
