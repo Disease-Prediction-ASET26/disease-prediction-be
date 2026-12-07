@@ -82,7 +82,7 @@ services:
   # Catches Hanko's passcode emails and the backend's emails (invitations). Web UI on
   # http://localhost:8025. SMTP on localhost:1025 for a backend started with ./mvnw spring-boot:run.
   mailpit:
-    image: axllent/mailpit:v1.27
+    image: axllent/mailpit:v1.34
     container_name: disease-prediction-mailpit
     restart: unless-stopped
     ports:
