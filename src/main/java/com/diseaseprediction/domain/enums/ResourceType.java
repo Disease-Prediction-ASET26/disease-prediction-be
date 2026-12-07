@@ -5,5 +5,7 @@ public enum ResourceType {
     PATIENT_PROFILE,
     CONSENT,
     ASSESSMENT,
-    REPORT
+    REPORT,
+    /** MDD Iteration 12c: an invitation for a doctor or an administrator. */
+    INVITATION
 }

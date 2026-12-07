@@ -185,7 +185,8 @@ public class ProfileService {
         return identity;
     }
 
-    private static Profile toProfile(User user) {
+    /** The API view of a user's own profile; also used when an invitation creates the profile. */
+    public static Profile toProfile(User user) {
         Profile profile =
                 new Profile()
                         .id(user.getId())

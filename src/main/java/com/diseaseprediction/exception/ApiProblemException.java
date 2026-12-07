@@ -105,6 +105,57 @@ public class ApiProblemException extends RuntimeException {
         return new ApiProblemException(HttpStatus.BAD_REQUEST, "invalid-review", message);
     }
 
+    /** MDD Iteration 12c: invitations. */
+    public static ApiProblemException invalidInvitation(String message) {
+        return new ApiProblemException(HttpStatus.BAD_REQUEST, "invalid-invitation", message);
+    }
+
+    public static ApiProblemException accountExists() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT, "account-exists", "An account already exists for this email.");
+    }
+
+    public static ApiProblemException invitationExists() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "invitation-exists",
+                "A pending invitation already exists for this email. Resend it instead.");
+    }
+
+    public static ApiProblemException invitationNotFound() {
+        return new ApiProblemException(
+                HttpStatus.NOT_FOUND, "invitation-not-found", "No such invitation exists.");
+    }
+
+    public static ApiProblemException invitationNotPending() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "invitation-not-pending",
+                "This invitation was already accepted or revoked.");
+    }
+
+    /** One code for unknown, used, revoked and expired tokens, so tokens cannot be probed. */
+    public static ApiProblemException invitationInvalid() {
+        return new ApiProblemException(
+                HttpStatus.BAD_REQUEST,
+                "invitation-invalid",
+                "This invitation link is not valid any more. Ask an administrator for a new one.");
+    }
+
+    public static ApiProblemException invitationEmailMismatch() {
+        return new ApiProblemException(
+                HttpStatus.FORBIDDEN,
+                "invitation-email-mismatch",
+                "Sign in with the email address the invitation was sent to.");
+    }
+
+    public static ApiProblemException licenseNumberTaken() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "license-number-taken",
+                "Another doctor account already uses this licence number.");
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

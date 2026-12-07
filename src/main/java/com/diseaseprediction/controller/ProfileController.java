@@ -1,9 +1,11 @@
 package com.diseaseprediction.controller;
 
 import com.diseaseprediction.api.ProfileApi;
+import com.diseaseprediction.api.model.AcceptInvitationRequest;
 import com.diseaseprediction.api.model.ConsentRequest;
 import com.diseaseprediction.api.model.CreateProfileRequest;
 import com.diseaseprediction.api.model.Profile;
+import com.diseaseprediction.service.invitation.InvitationService;
 import com.diseaseprediction.service.profile.ProfileService;
 
 import org.springframework.http.HttpStatus;
@@ -18,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class ProfileController implements ProfileApi {
 
     private final ProfileService profileService;
+    private final InvitationService invitationService;
 
-    public ProfileController(ProfileService profileService) {
+    public ProfileController(ProfileService profileService, InvitationService invitationService) {
         this.profileService = profileService;
+        this.invitationService = invitationService;
     }
 
     @Override
@@ -32,6 +36,12 @@ public class ProfileController implements ProfileApi {
     public ResponseEntity<Profile> createProfile(CreateProfileRequest createProfileRequest) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(profileService.createPatientProfile(createProfileRequest));
+    }
+
+    /** MDD Iteration 12c: create the profile from an invitation (doctor or administrator). */
+    @Override
+    public ResponseEntity<Profile> acceptInvitation(AcceptInvitationRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(invitationService.accept(request));
     }
 
     @Override

@@ -113,6 +113,59 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /api/me/invitation:
+    post:
+      tags:
+        - Profile
+      summary: Accept an invitation as a doctor or an administrator.
+      description: >-
+        MDD Iteration 12c. Creates the signed-in user's profile from an invitation instead of the
+        patient onboarding. Needs the token from the invitation email and a Hanko session whose
+        verified email matches the invited one. A doctor also gives their licence number and stays
+        unverified until an administrator verifies it.
+      operationId: acceptInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationRequest'
+      responses:
+        '201':
+          description: Profile created with the invited role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          description: >-
+            Unknown, used, revoked or expired token (urn:pocket-doc:problem:invitation-invalid),
+            missing licence number (urn:pocket-doc:problem:invalid-profile) or no verified email
+            (urn:pocket-doc:problem:email-not-verified).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The verified email is not the invited one
+            (urn:pocket-doc:problem:invitation-email-mismatch).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            This account already has a profile (urn:pocket-doc:problem:account-exists) or the
+            licence number is taken (urn:pocket-doc:problem:license-number-taken).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -215,6 +268,24 @@ components:
         consentGranted:
           type: boolean
           description: Must be true. Consent is required before any health data is processed.
+    AcceptInvitationRequest:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The token from the invitation link.
+        fullName:
+          type: string
+          maxLength: 255
+          description: Optional; replaces the name the administrator entered.
+        licenseNumber:
+          type: string
+          maxLength: 64
+          description: Doctors only, required for them.
     ConsentRequest:
       type: object
       required:

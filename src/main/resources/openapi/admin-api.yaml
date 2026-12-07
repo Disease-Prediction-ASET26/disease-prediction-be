@@ -1,0 +1,244 @@
+openapi: 3.0.3
+info:
+  title: Disease Prediction Admin API
+  description: >-
+    Contract-first definition of the administrator API (MDD Iteration 12c, docs repo
+    mdd/iteration12c/). Administrators invite doctors and other administrators by email. The
+    invitee gets a single-use link; accepting it needs that link and a Hanko session whose
+    verified email matches the invitation (POST /api/me/invitation in profile-api.yaml). Every
+    endpoint requires the ADMIN role, and every call is recorded in the access audit.
+    Responses never contain health data or invitation tokens.
+  version: 1.0.0
+servers:
+  - url: /
+    description: Disease Prediction backend
+tags:
+  - name: AdminInvitations
+    description: Invitations for doctors and administrators.
+security:
+  - bearerAuth: []
+paths:
+  /api/admin/invitations:
+    post:
+      tags:
+        - AdminInvitations
+      summary: Invite a doctor or an administrator.
+      description: >-
+        Saves a pending invitation that expires after the configured validity (7 days by
+        default) and, after the transaction commits, emails the single-use link. A failed email
+        leaves the invitation pending; resend it. Doctors need a specialty, administrators must
+        not have one. An expired pending invitation for the same email is revoked first.
+      operationId: createInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInvitationRequest'
+      responses:
+        '201':
+          description: Invitation saved. The token is only in the email.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '400':
+          description: Invalid input (urn:pocket-doc:problem:invalid-invitation).
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: >-
+            Not an administrator (urn:pocket-doc:problem:forbidden) or a deactivated account
+            (urn:pocket-doc:problem:account-deactivated).
+        '409':
+          description: >-
+            The email already has an account (urn:pocket-doc:problem:account-exists) or a
+            pending invitation (urn:pocket-doc:problem:invitation-exists).
+    get:
+      tags:
+        - AdminInvitations
+      summary: List invitations, newest first.
+      operationId: listInvitations
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only invitations in this status.
+          schema:
+            $ref: '#/components/schemas/InvitationStatus'
+      responses:
+        '200':
+          description: The invitations (may be empty).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Invitation'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+  /api/admin/invitations/{invitationId}/resend:
+    post:
+      tags:
+        - AdminInvitations
+      summary: Send a pending or expired invitation again.
+      description: >-
+        Issues a new token and a new expiry and emails the new link. The old link stops
+        working.
+      operationId: resendInvitation
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '200':
+          description: Invitation pending again with a new expiry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such invitation (urn:pocket-doc:problem:invitation-not-found).
+        '409':
+          description: >-
+            Already accepted or revoked (urn:pocket-doc:problem:invitation-not-pending).
+  /api/admin/invitations/{invitationId}/revoke:
+    post:
+      tags:
+        - AdminInvitations
+      summary: Revoke a pending or expired invitation.
+      operationId: revokeInvitation
+      parameters:
+        - $ref: '#/components/parameters/InvitationId'
+      responses:
+        '200':
+          description: Invitation revoked; its link no longer works.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401':
+          description: Missing, invalid, expired or revoked session token.
+        '403':
+          description: Not an administrator, or a deactivated account.
+        '404':
+          description: No such invitation (urn:pocket-doc:problem:invitation-not-found).
+        '409':
+          description: >-
+            Already accepted or revoked (urn:pocket-doc:problem:invitation-not-pending).
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Hanko session token, sent as "Authorization: Bearer <token>".'
+  parameters:
+    InvitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    InvitationRole:
+      type: string
+      enum:
+        - DOCTOR
+        - ADMIN
+    InvitationStatus:
+      type: string
+      description: >-
+        EXPIRED is not stored: it is a PENDING invitation whose expiresAt has passed.
+      enum:
+        - PENDING
+        - EXPIRED
+        - ACCEPTED
+        - REVOKED
+    Specialty:
+      type: string
+      description: >-
+        The specialties of the prediction service (prediction_service/specialty.py). Report
+        routing compares them exactly, so the list must change with the service's list.
+      enum:
+        - Allergy & Immunology
+        - Cardiology
+        - Dermatology
+        - Endocrinology
+        - Gastroenterology
+        - General Medicine
+        - Hepatology
+        - Infectious Disease
+        - Neurology
+        - Orthopedics
+        - Pulmonology
+        - Rheumatology
+        - Urology
+        - Vascular Surgery
+    CreateInvitationRequest:
+      type: object
+      required:
+        - email
+        - fullName
+        - role
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 255
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        specialty:
+          $ref: '#/components/schemas/Specialty'
+    Invitation:
+      type: object
+      required:
+        - id
+        - email
+        - fullName
+        - role
+        - status
+        - createdAt
+        - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          $ref: '#/components/schemas/InvitationRole'
+        specialty:
+          $ref: '#/components/schemas/Specialty'
+        status:
+          $ref: '#/components/schemas/InvitationStatus'
+        invitedBy:
+          type: string
+          format: uuid
+          nullable: true
+          description: The administrator who invited; empty for the bootstrap invitation.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        acceptedAt:
+          type: string
+          format: date-time
+          nullable: true
+        acceptedUserId:
+          type: string
+          format: uuid
+          nullable: true
