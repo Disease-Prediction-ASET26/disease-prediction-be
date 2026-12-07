@@ -256,6 +256,23 @@ docker exec -it disease-prediction-postgres psql -U disease_prediction -d diseas
 
 Design, implementation notes and limits: docs repo, `mdd/iteration6/README.md`, Part B.
 
+### Method cache (AOP)
+
+`cache/` holds a small caching component built with AOP (bonus component; design and notes in the
+docs repo under `bonus-aop/`):
+
+- `@Cached(cache = ..., key = ..., unless = ...)`: `CachingAspect` answers from the cache, or calls
+  the method and stores the result. Keys and conditions are SpEL over the arguments and `#result`.
+- `@EvictCache(cache = ..., key = ... | allEntries = true)`: `CacheEvictionAspect` removes entries
+  after the method returns, and only after the surrounding transaction commits. Keys can call beans
+  (`@identityDirectory.identityIdOf(#userId)`).
+- `ClusterCacheInvalidation` announces evictions to the other backend instances with PostgreSQL
+  `LISTEN/NOTIFY` (sent on commit only) and empties every cache after a lost connection.
+- Caches are configured under `app.cache.caches.<name>` (`ttl`, `max-size`). The only one today is
+  `identities`: the role and status the security chain reads on every request (`IdentityDirectory`).
+  `GET /api/admin/caches` shows hits, misses and evictions.
+- `./mvnw clean test` fails if the `cache` package drops below 80% line or branch coverage.
+
 ## Develop
 
 1. Branch off `develop` (e.g. `feat/my-change`).

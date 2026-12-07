@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.diseaseprediction.cache.CacheRegistry;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.User;
@@ -32,6 +33,7 @@ class AccountStatusIntegrationTest extends AuthenticatedApiTest {
     private static final String DEACTIVATED = "urn:pocket-doc:problem:account-deactivated";
 
     @Autowired private UserRepository userRepository;
+    @Autowired private CacheRegistry caches;
     @Autowired private DoctorRepository doctorRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
     @Autowired private TransactionTemplate transactionTemplate;
@@ -168,6 +170,9 @@ class AccountStatusIntegrationTest extends AuthenticatedApiTest {
                             userRepository.findByIdentityId(session.subjectValue()).orElseThrow();
                     user.deactivate("Abusive messages", admin);
                     userRepository.save(user);
+                    // Status changes in the app go through AccountAdminService, which evicts
+                    // the cached identity; this helper bypasses it, so it evicts itself.
+                    caches.evictAll(IdentityDirectory.CACHE, CacheRegistry.EvictionSource.LOCAL);
                     return admin;
                 });
     }
@@ -179,6 +184,9 @@ class AccountStatusIntegrationTest extends AuthenticatedApiTest {
                             userRepository.findByIdentityId(session.subjectValue()).orElseThrow();
                     user.reactivate(admin);
                     userRepository.save(user);
+                    // Status changes in the app go through AccountAdminService, which evicts
+                    // the cached identity; this helper bypasses it, so it evicts itself.
+                    caches.evictAll(IdentityDirectory.CACHE, CacheRegistry.EvictionSource.LOCAL);
                 });
     }
 

@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.cache.CacheRegistry;
 import com.diseaseprediction.domain.AccessAuditEvent;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
@@ -23,6 +24,7 @@ import com.diseaseprediction.repository.AccessAuditEventRepository;
 import com.diseaseprediction.repository.DoctorRepository;
 import com.diseaseprediction.repository.UserRepository;
 import com.diseaseprediction.security.AuthenticatedApiTest;
+import com.diseaseprediction.security.IdentityDirectory;
 import com.diseaseprediction.security.TestTokens;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +59,7 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
             """;
 
     @Autowired private UserRepository userRepository;
+    @Autowired private CacheRegistry caches;
     @Autowired private DoctorRepository doctorRepository;
     @Autowired private AccessAuditEventRepository auditEvents;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -346,6 +349,9 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
                     User user = userRepository.findByIdentityId(identityId).orElseThrow();
                     user.deactivate("Test deactivation", admin);
                     userRepository.save(user);
+                    // Status changes in the app go through AccountAdminService, which evicts
+                    // the cached identity; this helper bypasses it, so it evicts itself.
+                    caches.evictAll(IdentityDirectory.CACHE, CacheRegistry.EvictionSource.LOCAL);
                     return admin;
                 });
     }
@@ -356,6 +362,9 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
                     User user = userRepository.findByIdentityId(identityId).orElseThrow();
                     user.reactivate(admin);
                     userRepository.save(user);
+                    // Status changes in the app go through AccountAdminService, which evicts
+                    // the cached identity; this helper bypasses it, so it evicts itself.
+                    caches.evictAll(IdentityDirectory.CACHE, CacheRegistry.EvictionSource.LOCAL);
                 });
     }
 
