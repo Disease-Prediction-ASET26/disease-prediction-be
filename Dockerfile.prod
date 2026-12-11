@@ -6,9 +6,10 @@ WORKDIR /workspace
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp dependency:go-offline
+# Keep the wrapper distribution in the build layer. CI can restore layers without cache mounts.
+RUN --mount=type=cache,target=/root/.m2/repository ./mvnw -B -ntp dependency:go-offline
 COPY src ./src
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp -DskipTests package \
+RUN --mount=type=cache,target=/root/.m2/repository ./mvnw -B -ntp -DskipTests package \
     && java -Djarmode=tools -jar target/disease-prediction-be.jar extract --layers --destination /layers
 
 FROM ${JRE_IMAGE} AS runtime
