@@ -4,7 +4,8 @@
 .vscode
 .cache
 .mvn/wrapper/maven-wrapper.jar
-target
+target/*
+!target/ci-image-input.jar
 *.iml
 .env
 .env.*

@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
@@ -119,6 +120,19 @@ class ReportRoutingServiceTest {
         routing.route(assessmentWith(report), null);
 
         assertEquals(ReportStatus.DRAFT, report.getStatus());
+        verifyNoInteractions(doctors);
+    }
+
+    @Test
+    void leavesEmergencyReportsUnassignedEvenWithAMatchingSpecialty() {
+        StoredReport report = draftReportSpy();
+        StoredAssessment assessment = mock(StoredAssessment.class);
+
+        routing.route(
+                assessment, resultWithTopSpecialty("Cardiology").highestUrgency(Urgency.EMERGENCY));
+
+        assertEquals(ReportStatus.DRAFT, report.getStatus());
+        assertNull(report.getDoctor());
         verifyNoInteractions(doctors);
     }
 

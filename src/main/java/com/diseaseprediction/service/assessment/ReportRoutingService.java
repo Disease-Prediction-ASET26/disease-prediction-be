@@ -2,6 +2,7 @@ package com.diseaseprediction.service.assessment;
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
@@ -50,6 +51,9 @@ public class ReportRoutingService {
      * @param result the latest prediction result (carries the top disease's specialty)
      */
     public void route(StoredAssessment assessment, PredictionResult result) {
+        if (result == null || result.getHighestUrgency() == Urgency.EMERGENCY) {
+            return;
+        }
         StoredReport report = assessment.getReport();
         if (report.getStatus() != ReportStatus.DRAFT) {
             return;

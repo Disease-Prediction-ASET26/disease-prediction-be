@@ -69,7 +69,8 @@ public class SecurityConfig {
                                         .requestMatchers(
                                                 HttpMethod.POST,
                                                 "/api/me/consents",
-                                                "/api/assessments")
+                                                "/api/assessments",
+                                                "/api/assessments/{assessmentId}/report/send")
                                         .hasRole("PATIENT")
                                         .requestMatchers("/api/doctor/**")
                                         .hasRole("DOCTOR")

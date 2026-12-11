@@ -54,11 +54,11 @@ jobs:
             "all": [".github/workflows/**"],
             "checks": {
               "lint": ["src/main/java/**", "src/test/java/**", "pom.xml", "mvnw", ".mvn/**", ".editorconfig"],
-              "build": ["src/**", "pom.xml", "mvnw", ".mvn/**"],
+              "build": ["src/**", "pom.xml", "mvnw", ".mvn/**", "Dockerfile*", ".dockerignore"],
               "unit_test": ["src/**", "pom.xml", "mvnw", ".mvn/**"],
               "integration_test": ["src/**", "pom.xml", "mvnw", ".mvn/**"],
               "owasp": ["pom.xml", "owasp-suppression.xml"],
-              "containerize": ["Dockerfile*", "src/main/**", "pom.xml", "mvnw", ".mvn/**"]
+              "containerize": ["Dockerfile*", ".dockerignore", "src/main/**", "pom.xml", "mvnw", ".mvn/**"]
             },
             "exclude": {
               "containerize": ["src/test/**"]
@@ -120,6 +120,16 @@ jobs:
           target/*.jar
           target/classes/
           target/test-classes/
+        retention-days: 3
+        if-no-files-found: error
+    - name: Prepare the packaged JAR for image builds
+      if: ${{ needs.changes.outputs.containerize == 'true' }}
+      run: cp target/disease-prediction-be.jar target/ci-image-input.jar
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ needs.changes.outputs.containerize == 'true' }}
+      with:
+        name: backend-container-jar
+        path: target/ci-image-input.jar
         retention-days: 3
         if-no-files-found: error
   unit-test:
@@ -240,7 +250,7 @@ jobs:
     name: containerize / scan
     if: ${{ !cancelled() && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name
       == github.repository) && github.event.action != 'closed') && !contains(needs.*.result,
-      'failure') && !contains(needs.*.result, 'cancelled') && needs['workflow-lint'].result == 'success' && needs['secret-scan'].result == 'success' && needs.changes.outputs.containerize == 'true' && (needs.changes.outputs.lint != 'true' || needs.lint.result == 'success') && (needs.changes.outputs.build != 'true' || needs.build.result == 'success') && (needs.changes.outputs.unit_test != 'true' || needs['unit-test'].result == 'success') && (needs.changes.outputs.integration_test != 'true' || needs['integration-test'].result == 'success') && (needs.changes.outputs.owasp != 'true' || needs.owasp.result == 'success') && (!(vars.SONAR_ENABLED
+      'failure') && !contains(needs.*.result, 'cancelled') && needs['workflow-lint'].result == 'success' && needs['secret-scan'].result == 'success' && needs.changes.outputs.containerize == 'true' && (needs.changes.outputs.lint != 'true' || needs.lint.result == 'success') && needs.build.result == 'success' && (needs.changes.outputs.unit_test != 'true' || needs['unit-test'].result == 'success') && (needs.changes.outputs.integration_test != 'true' || needs['integration-test'].result == 'success') && (needs.changes.outputs.owasp != 'true' || needs.owasp.result == 'success') && (!(vars.SONAR_ENABLED
       == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || needs.sonarqube.result
       == 'success') }}
     needs:
@@ -259,7 +269,7 @@ jobs:
       packages: write
       pull-requests: read
     with:
-      build-artifact: ''
+      build-artifact: backend-container-jar
       dev-dockerfile: Dockerfile.dev
       production-dockerfile: Dockerfile.prod
       gitops-image-name: backend

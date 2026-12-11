@@ -154,6 +154,36 @@ paths:
           description: >-
             The prediction service is temporarily unavailable, or the identity service
             could not confirm the session (urn:pocket-doc:problem:identity-unavailable).
+  /api/assessments/{assessmentId}/report/send:
+    post:
+      tags:
+        - Assessments
+      summary: Send the patient's completed report to a matching specialist.
+      description: Requires active consent and ownership. Emergency reports cannot be sent.
+      operationId: sendAssessmentReport
+      parameters:
+        - name: assessmentId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The assigned report. Repeating the request returns its current status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportSummary'
+        '401':
+          description: A valid patient session is required.
+        '403':
+          description: A patient profile with active consent is required.
+        '404':
+          description: The assessment is unknown or belongs to another account.
+        '409':
+          description: The report is not shareable or no verified matching specialist is available.
+
   /api/assessments/{assessmentId}:
     get:
       tags:

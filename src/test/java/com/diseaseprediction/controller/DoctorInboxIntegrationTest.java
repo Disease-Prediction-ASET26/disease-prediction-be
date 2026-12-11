@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.AccessAuditEvent;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
@@ -89,7 +90,12 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
         String patientToken = onboardPatient(TestTokens.token());
         UUID assessmentId = submitAssessment(patientToken);
 
-        // FR-P4: the report was routed and is SENT, with the cardiologist attached.
+        assertThat(reportStatus(assessmentId)).isEqualTo("DRAFT");
+        perform(get("/api/doctor/reports"), doctorToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
         assertThat(reportStatus(assessmentId)).isEqualTo("SENT");
 
         // The doctor sees exactly this report in their inbox.
@@ -145,13 +151,34 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
         String patientToken = onboardPatient(TestTokens.token());
         UUID assessmentId = submitAssessment(patientToken);
 
-        // No cardiologist: the report stays DRAFT.
+        sendReport(assessmentId, patientToken)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("specialist-unavailable"));
         assertThat(reportStatus(assessmentId)).isEqualTo("DRAFT");
 
         // The dermatologist's inbox is empty.
         perform(get("/api/doctor/reports"), doctorToken)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void onlyTheOwnerCanSendAndAnEmergencyStaysDraft() throws Exception {
+        TestTokens doctorSession = TestTokens.token().email("cardio@example.com", true);
+        createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");
+        when(predictionClient.predict(any(), any()))
+                .thenReturn(
+                        topPrediction("Hypertension", "Cardiology")
+                                .highestUrgency(Urgency.EMERGENCY));
+        String owner = onboardPatient(TestTokens.token());
+        String other = onboardPatient(TestTokens.token().email("other@example.com", true));
+        UUID assessmentId = submitAssessment(owner);
+
+        sendReport(assessmentId, other).andExpect(status().isNotFound());
+        sendReport(assessmentId, owner)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("report-not-shareable"));
+        assertThat(reportStatus(assessmentId)).isEqualTo("DRAFT");
     }
 
     @Test
@@ -165,6 +192,7 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
                 .thenReturn(topPrediction("Hypertension", "Cardiology"));
         String patientToken = onboardPatient(TestTokens.token());
         UUID assessmentId = submitAssessment(patientToken);
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
         UUID reportId = reportId(assessmentId);
 
         // The dermatologist gets a 404 for the cardiologist's report.
@@ -198,7 +226,10 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
         String doctorToken = doctorSession.build();
         when(predictionClient.predict(any(), any()))
                 .thenReturn(topPrediction("Hypertension", "Cardiology"));
-        UUID reportId = reportId(submitAssessment(onboardPatient(TestTokens.token())));
+        String patientToken = onboardPatient(TestTokens.token());
+        UUID assessmentId = submitAssessment(patientToken);
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
+        UUID reportId = reportId(assessmentId);
 
         perform(get("/api/doctor/reports"), doctorToken).andExpect(status().isOk());
         perform(get("/api/doctor/reports/" + reportId), doctorToken).andExpect(status().isOk());
@@ -247,7 +278,9 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
 
         when(predictionClient.predict(any(), any()))
                 .thenReturn(topPrediction("Hypertension", "Cardiology"));
-        UUID assessmentId = submitAssessment(onboardPatient(TestTokens.token()));
+        String patientToken = onboardPatient(TestTokens.token());
+        UUID assessmentId = submitAssessment(patientToken);
+        sendReport(assessmentId, patientToken).andExpect(status().isConflict());
 
         // MDD Iteration 12c: the only cardiologist is deactivated, so the report stays DRAFT.
         assertThat(reportStatus(assessmentId)).isEqualTo("DRAFT");
@@ -261,7 +294,10 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
         when(predictionClient.predict(any(), any()))
                 .thenReturn(topPrediction("Hypertension", "Cardiology"));
         TestTokens patientSession = TestTokens.token();
-        UUID reportId = reportId(submitAssessment(onboardPatient(patientSession)));
+        String patientToken = onboardPatient(patientSession);
+        UUID assessmentId = submitAssessment(patientToken);
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
+        UUID reportId = reportId(assessmentId);
 
         Administrator admin = deactivate(patientSession.subjectValue());
 
@@ -298,6 +334,7 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
                 .thenReturn(topPrediction("Hypertension", "Cardiology"));
         String patientToken = onboardPatient(TestTokens.token());
         UUID assessmentId = submitAssessment(patientToken);
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
         UUID reportId = reportId(assessmentId);
 
         perform(
@@ -310,6 +347,11 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
     }
 
     // --- helpers -------------------------------------------------------------------------
+
+    private org.springframework.test.web.servlet.ResultActions sendReport(UUID id, String token)
+            throws Exception {
+        return perform(post("/api/assessments/" + id + "/report/send"), token);
+    }
 
     private void createVerifiedDoctor(String identityId, String specialty) {
         createDoctor(identityId, specialty, true);
