@@ -1,6 +1,8 @@
 package com.diseaseprediction.domain;
 
 import com.diseaseprediction.domain.enums.ReportStatus;
+import com.diseaseprediction.monitoring.ReportLifecycleMonitor;
+import com.diseaseprediction.monitoring.ReportLifecycleMonitor.Operation;
 import com.diseaseprediction.persistence.EncryptedStringConverter;
 
 import jakarta.persistence.Column;
@@ -80,12 +82,14 @@ public class StoredReport {
      * @throws IllegalStateException if the report has already been routed
      */
     public void sendTo(Doctor doctor, OffsetDateTime when) {
+        var transition = ReportLifecycleMonitor.before(Operation.SEND, status);
         if (status != ReportStatus.DRAFT) {
             throw new IllegalStateException("Only a DRAFT report can be sent; was " + status);
         }
         this.doctor = Objects.requireNonNull(doctor, "doctor");
         this.sentAt = Objects.requireNonNull(when, "when");
         this.status = ReportStatus.SENT;
+        transition.afterReturning(status);
     }
 
     /**
@@ -95,10 +99,12 @@ public class StoredReport {
      * @throws IllegalStateException unless the report is SENT or OPENED
      */
     public void handOverTo(Doctor other, OffsetDateTime when) {
+        var transition = ReportLifecycleMonitor.before(Operation.HAND_OVER, status);
         requireAwaitingReview();
         this.doctor = Objects.requireNonNull(other, "other");
         this.sentAt = Objects.requireNonNull(when, "when");
         this.status = ReportStatus.SENT;
+        transition.afterReturning(status);
     }
 
     /**
@@ -108,10 +114,12 @@ public class StoredReport {
      * @throws IllegalStateException unless the report is SENT or OPENED
      */
     public void returnToDraft() {
+        var transition = ReportLifecycleMonitor.before(Operation.RETURN_TO_DRAFT, status);
         requireAwaitingReview();
         this.doctor = null;
         this.sentAt = null;
         this.status = ReportStatus.DRAFT;
+        transition.afterReturning(status);
     }
 
     private void requireAwaitingReview() {
@@ -123,11 +131,13 @@ public class StoredReport {
 
     /** The specialist opens the report (SENT -> OPENED). A no-op once OPENED or REVIEWED. */
     public void open() {
+        var transition = ReportLifecycleMonitor.before(Operation.OPEN, status);
         if (status == ReportStatus.SENT) {
             this.status = ReportStatus.OPENED;
         } else if (status == ReportStatus.DRAFT) {
             throw new IllegalStateException("A DRAFT report has not been sent to a doctor yet.");
         }
+        transition.afterReturning(status);
     }
 
     /**
@@ -138,6 +148,7 @@ public class StoredReport {
      * @throws IllegalArgumentException if the notes are blank
      */
     public void review(String notes, OffsetDateTime when) {
+        var transition = ReportLifecycleMonitor.before(Operation.REVIEW, status);
         if (status == ReportStatus.DRAFT) {
             throw new IllegalStateException("A DRAFT report has not been sent to a doctor yet.");
         }
@@ -147,6 +158,7 @@ public class StoredReport {
         this.clinicalNotes = notes.strip();
         this.reviewedAt = Objects.requireNonNull(when, "when");
         this.status = ReportStatus.REVIEWED;
+        transition.afterReturning(status);
     }
 
     public UUID getId() {
