@@ -6,10 +6,15 @@ WORKDIR /workspace
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
-# Keep the wrapper distribution in the build layer. CI can restore layers without cache mounts.
-RUN --mount=type=cache,target=/root/.m2/repository ./mvnw -B -ntp dependency:go-offline
 COPY src ./src
-RUN --mount=type=cache,target=/root/.m2/repository ./mvnw -B -ntp -DskipTests package \
+RUN --mount=type=bind,target=/build-context \
+    --mount=type=cache,target=/root/.m2 \
+    if [ -f /build-context/target/ci-image-input.jar ]; then \
+        echo "Using the backend JAR packaged by CI"; \
+        mkdir -p target && cp /build-context/target/ci-image-input.jar target/disease-prediction-be.jar; \
+    else \
+        ./mvnw -B -ntp -DskipTests package; \
+    fi \
     && java -Djarmode=tools -jar target/disease-prediction-be.jar extract --layers --destination /layers
 
 FROM ${JDK_IMAGE} AS runtime
