@@ -18,7 +18,6 @@ on:
 permissions:
   contents: read
 env:
-  # Limit download bursts on cache misses and back off on temporary repository throttling.
   MAVEN_OPTS: >-
     -Daether.connector.basic.downstreamThreads=2
     -Daether.transport.http.retryHandler.interval=15000
