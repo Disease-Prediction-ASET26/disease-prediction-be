@@ -94,6 +94,18 @@ public class ApiProblemException extends RuntimeException {
                 "No such report exists for this account.");
     }
 
+    public static ApiProblemException reportNotShareable() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT, "report-not-shareable", "This report cannot be sent.");
+    }
+
+    public static ApiProblemException specialistUnavailable() {
+        return new ApiProblemException(
+                HttpStatus.CONFLICT,
+                "specialist-unavailable",
+                "No specialist is available to receive this report.");
+    }
+
     public static ApiProblemException doctorNotVerified() {
         return new ApiProblemException(
                 HttpStatus.FORBIDDEN,

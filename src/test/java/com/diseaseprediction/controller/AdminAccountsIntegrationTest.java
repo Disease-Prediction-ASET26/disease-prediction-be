@@ -169,7 +169,7 @@ class AdminAccountsIntegrationTest extends AuthenticatedApiTest {
         perform(post("/api/admin/doctors/" + doctorId + "/verify"), admin)
                 .andExpect(status().isOk());
 
-        UUID afterVerification = submitAssessment(TestTokens.token());
+        UUID afterVerification = submitAndSendReport(TestTokens.token());
         assertThat(reportStatus(afterVerification)).isEqualTo("SENT");
         perform(get("/api/doctor/reports"), doctorSession.build())
                 .andExpect(status().isOk())
@@ -188,9 +188,9 @@ class AdminAccountsIntegrationTest extends AuthenticatedApiTest {
         UUID first = createDoctor(firstSession, "Cardiology", true);
         when(predictionClient.predict(any(), any()))
                 .thenReturn(topPrediction("Hypertension", "Cardiology"));
-        UUID sent = submitAssessment(TestTokens.token());
-        UUID opened = submitAssessment(TestTokens.token());
-        UUID reviewed = submitAssessment(TestTokens.token());
+        UUID sent = submitAndSendReport(TestTokens.token());
+        UUID opened = submitAndSendReport(TestTokens.token());
+        UUID reviewed = submitAndSendReport(TestTokens.token());
         String firstToken = firstSession.build();
         perform(get("/api/doctor/reports/" + reportId(opened)), firstToken)
                 .andExpect(status().isOk());
@@ -395,6 +395,13 @@ class AdminAccountsIntegrationTest extends AuthenticatedApiTest {
                 json.readTree(result.getResponse().getContentAsString())
                         .get("assessmentId")
                         .asString());
+    }
+
+    private UUID submitAndSendReport(TestTokens patient) throws Exception {
+        UUID assessmentId = submitAssessment(patient);
+        perform(post("/api/assessments/" + assessmentId + "/report/send"), patient.build())
+                .andExpect(status().isOk());
+        return assessmentId;
     }
 
     private String reportStatus(UUID assessmentId) {
