@@ -3,6 +3,7 @@ package com.diseaseprediction.security.access;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -21,9 +22,12 @@ import com.diseaseprediction.service.profile.ProfileService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InOrder;
 import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
@@ -39,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * outcome is recorded as, and that auditing never changes the result of a call.
  */
 @SpringJUnitConfig(AccessGuardAspectsTest.Config.class)
+@ExtendWith(OutputCaptureExtension.class)
 class AccessGuardAspectsTest {
 
     @Configuration
@@ -227,12 +232,19 @@ class AccessGuardAspectsTest {
     }
 
     @Test
-    void anAuditFailureDoesNotChangeTheResult() {
-        doThrow(new IllegalStateException("database down"))
+    void anAuditFailureDoesNotChangeTheResult(CapturedOutput output) {
+        doThrow(
+                        new IllegalStateException(
+                                "audit-outer-canary", new RuntimeException("audit-cause-canary")))
                 .when(auditTrail)
                 .record(any(), any(), any(), any(), any());
 
         assertThat(target.assess()).isEqualTo("result");
+        assertThat(output.getAll())
+                .contains(
+                        "type=java.lang.IllegalStateException",
+                        "location=com.diseaseprediction.security.access.AuditTrail:")
+                .doesNotContain("audit-outer-canary", "audit-cause-canary");
     }
 
     @Test
@@ -244,6 +256,28 @@ class AccessGuardAspectsTest {
                 .record(any(), any(), any(), any(), any());
 
         assertThatThrownBy(target::assess).isSameAs(refusal);
+    }
+
+    @Test
+    void anUnreadableFailureStackDoesNotChangeTheResult(CapturedOutput output) {
+        RuntimeException failure =
+                new RuntimeException("audit-stack-canary") {
+                    @Override
+                    public StackTraceElement[] getStackTrace() {
+                        throw new IllegalStateException("audit-stack-cause-canary");
+                    }
+                };
+        doAnswer(
+                        invocation -> {
+                            throw failure;
+                        })
+                .when(auditTrail)
+                .record(any(), any(), any(), any(), any());
+
+        assertThat(target.assess()).isEqualTo("result");
+        assertThat(output.getAll())
+                .contains("location=unknown")
+                .doesNotContain("audit-stack-canary", "audit-stack-cause-canary");
     }
 
     @Test

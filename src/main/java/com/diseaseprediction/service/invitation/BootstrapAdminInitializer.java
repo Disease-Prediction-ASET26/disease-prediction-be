@@ -1,5 +1,7 @@
 package com.diseaseprediction.service.invitation;
 
+import com.diseaseprediction.observability.SafeExceptionDetails;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -34,7 +36,10 @@ public class BootstrapAdminInitializer {
         try {
             invitationService.issueBootstrapInvitation(email);
         } catch (RuntimeException failure) {
-            log.error("Could not issue the bootstrap administrator invitation", failure);
+            log.error(
+                    "Could not issue the bootstrap administrator invitation type={} location={}",
+                    SafeExceptionDetails.type(failure),
+                    SafeExceptionDetails.location(failure));
         }
     }
 }

@@ -18,7 +18,10 @@ import com.diseaseprediction.security.CurrentUserService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.EnableAspectJAutoProxy;
@@ -35,6 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * current user and the owner lookup mocked.
  */
 @SpringJUnitConfig(OwnershipAspectTest.Config.class)
+@ExtendWith(OutputCaptureExtension.class)
 class OwnershipAspectTest {
 
     static final UUID OWNER = UUID.randomUUID();
@@ -133,7 +137,7 @@ class OwnershipAspectTest {
         @AuditedAccess(
                 action = AccessAction.READ,
                 resource = ResourceType.ASSESSMENT,
-                resourceId = "'not-a-uuid'")
+                resourceId = "'audit-id-private-canary'")
         public String readWithBadAuditId() {
             calls.incrementAndGet();
             return "record";
@@ -283,10 +287,13 @@ class OwnershipAspectTest {
     }
 
     @Test
-    void aBadAuditExpressionIsLoggedAndTheCallStillSucceeds() {
+    void aBadAuditExpressionIsLoggedAndTheCallStillSucceeds(CapturedOutput output) {
         assertThat(records.readWithBadAuditId()).isEqualTo("record");
 
         verify(auditTrail).record(any(), any(), eq(null), eq(AccessOutcome.ALLOWED), any());
+        assertThat(output.getAll())
+                .contains("Could not read the audited resource id type=")
+                .doesNotContain("audit-id-private-canary");
     }
 
     @Test
