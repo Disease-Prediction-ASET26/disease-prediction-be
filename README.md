@@ -124,6 +124,10 @@ bounded asynchronous queue. It allows only HTTP methods and status codes in
 span attributes and removes URLs, exception messages, events, and trace state.
 Keep request bodies and personal data out of logs and any new instrumentation.
 
+The tracing integration test uses separate local prediction and collector stubs to
+check that the prediction client continues during collector failures and that new
+exports resume. It does not exercise authenticated assessment persistence.
+
 ## Tests and coverage
 
 The tests need **Docker running**: database tests use [Testcontainers](https://testcontainers.com)
