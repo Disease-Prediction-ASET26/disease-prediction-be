@@ -23,4 +23,42 @@
         <filePath regex="true">.*[/\\]spring-security-[a-z0-9-]+-7\.[0-9.]+\.jar$</filePath>
         <cve>CVE-2018-1258</cve>
     </suppress>
+    <suppress>
+        <notes><![CDATA[
+            This finding concerns the Kotlin Gradle plugin's build cache, not the Kotlin standard
+            library nested in this Maven-built application. Revisit when the bundled jar changes.
+            https://github.com/advisories/GHSA-r937-wjx7-w2jp
+            https://github.com/dependency-check/DependencyCheck/issues/8749
+        ]]></notes>
+        <filePath regex="true">.*[/\\]kotlin-stdlib-2\.3\.21\.jar$</filePath>
+        <cve>CVE-2026-53914</cve>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+            This advisory affects the Go Prometheus server's remote-read endpoint, not the Java
+            Micrometer Prometheus registry. Revisit when the bundled jar changes.
+            https://github.com/prometheus/prometheus/security/advisories/GHSA-8rm2-7qqf-34qm
+        ]]></notes>
+        <filePath regex="true">.*[/\\]micrometer-registry-prometheus-1\.17\.2\.jar$</filePath>
+        <cve>CVE-2026-42154</cve>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+            This advisory affects OpenTelemetry Go's system command lookup on BSD and Solaris;
+            this jar contains Java semantic-convention definitions. Revisit if the jar changes.
+            https://github.com/open-telemetry/semantic-conventions-java/issues/448
+            https://github.com/dependency-check/DependencyCheck/issues/8573
+        ]]></notes>
+        <filePath regex="true">.*[/\\]opentelemetry-semconv-1\.41\.1\.jar$</filePath>
+        <cve>CVE-2026-39883</cve>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+            This advisory affects the Python protobuf JSON parser, not the bundled protobuf-java
+            jar. Revisit when the bundled jar changes.
+            https://github.com/advisories/GHSA-7gcm-g887-7qv7
+        ]]></notes>
+        <filePath regex="true">.*[/\\]protobuf-java-4\.36\.2\.jar$</filePath>
+        <cve>CVE-2026-0994</cve>
+    </suppress>
 </suppressions>
