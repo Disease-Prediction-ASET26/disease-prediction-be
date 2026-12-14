@@ -84,7 +84,9 @@ public final class SafeTomcatLoggingInstaller
             SafeTomcatLogFilter filter = new SafeTomcatLogFilter();
             filter.setContext(context);
             filter.start();
-            context.addTurboFilter(filter);
+            // Logback stops at the first ACCEPT; the privacy filter must run before any
+            // pre-existing TurboFilter can accept an unsanitized record.
+            context.getTurboFilterList().add(0, filter);
         }
     }
 

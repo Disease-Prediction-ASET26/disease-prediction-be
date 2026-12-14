@@ -6,10 +6,52 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.core.spi.FilterReply;
 
 import org.junit.jupiter.api.Test;
+import org.slf4j.Marker;
 
 class SafeTomcatLoggingInstallerTest {
+    @Test
+    void protectionRunsBeforeAnExistingAcceptingTurboFilter() {
+        LoggerContext context = new LoggerContext();
+        context.start();
+        try {
+            TurboFilter acceptsEverything =
+                    new TurboFilter() {
+                        @Override
+                        public FilterReply decide(
+                                Marker marker,
+                                Logger logger,
+                                Level level,
+                                String message,
+                                Object[] arguments,
+                                Throwable failure) {
+                            return FilterReply.ACCEPT;
+                        }
+                    };
+            acceptsEverything.start();
+            context.addTurboFilter(acceptsEverything);
+            SafeTomcatLoggingInstaller.installFilter(context);
+
+            assertThat(context.getTurboFilterList().get(0)).isInstanceOf(SafeTomcatLogFilter.class);
+            Logger logger = context.getLogger("org.apache.coyote.http11.Http11InputBuffer");
+            logger.setLevel(Level.TRACE);
+            assertThat(logger.isTraceEnabled()).isFalse();
+            Logger request = context.getLogger("org.apache.catalina.connector.Request");
+            ListAppender<ILoggingEvent> original = new ListAppender<>();
+            original.start();
+            request.addAppender(original);
+            request.warn("rejected {}", "synthetic-canary");
+            assertThat(original.list).isEmpty();
+        } finally {
+            context.stop();
+        }
+    }
+
     @Test
     void restoresTheFilterAfterACompletedContextReset() {
         LoggerContext context = new LoggerContext();
