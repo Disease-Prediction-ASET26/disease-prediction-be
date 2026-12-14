@@ -22,13 +22,12 @@ public class HttpHankoSessionClient implements HankoSessionClient {
     private final RestClient restClient;
 
     @Autowired
-    public HttpHankoSessionClient(HankoProperties properties) {
+    public HttpHankoSessionClient(HankoProperties properties, RestClient.Builder builder) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(2));
         requestFactory.setReadTimeout(Duration.ofSeconds(3));
         this.restClient =
-                RestClient.builder()
-                        .baseUrl(properties.apiUrl().toString())
+                builder.baseUrl(properties.apiUrl().toString())
                         .requestFactory(requestFactory)
                         .build();
     }

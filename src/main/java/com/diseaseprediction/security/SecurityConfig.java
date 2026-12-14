@@ -8,7 +8,9 @@ import com.diseaseprediction.security.hanko.IdentityQuarantineFilter;
 import com.diseaseprediction.security.hanko.IdentityQuarantineProperties;
 
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,7 +41,9 @@ public class SecurityConfig {
             UserRepository userRepository,
             HankoSessionClient hankoSessionClient,
             HankoProperties hankoProperties,
-            IdentityQuarantineProperties quarantineProperties)
+            IdentityQuarantineProperties quarantineProperties,
+            @Value("${management.server.port:-1}") int managementPort,
+            @Value("${server.port:8080}") int serverPort)
             throws Exception {
         RoleAuthoritiesConverter roleAuthoritiesConverter =
                 new RoleAuthoritiesConverter(userRepository);
@@ -61,6 +65,14 @@ public class SecurityConfig {
                                 requests
                                         // Error pages for already-checked requests (e.g. a 502).
                                         .dispatcherTypeMatchers(DispatcherType.ERROR)
+                                        .permitAll()
+                                        // Exposed only on the separate, private management port.
+                                        .requestMatchers(
+                                                request ->
+                                                        isPrivatePrometheusRequest(
+                                                                request,
+                                                                managementPort,
+                                                                serverPort))
                                         .permitAll()
                                         // MDD Iteration 12c: the sign-in page asks what an
                                         // invitation is for before the invitee has a session.
@@ -100,5 +112,14 @@ public class SecurityConfig {
                         BearerTokenAuthenticationFilter.class)
                 .addFilterAfter(new AccountStatusFilter(), BearerTokenAuthenticationFilter.class);
         return http.build();
+    }
+
+    static boolean isPrivatePrometheusRequest(
+            HttpServletRequest request, int managementPort, int serverPort) {
+        return managementPort > 0
+                && managementPort != serverPort
+                && request.getLocalPort() == managementPort
+                && HttpMethod.GET.matches(request.getMethod())
+                && "/actuator/prometheus".equals(request.getRequestURI());
     }
 }
