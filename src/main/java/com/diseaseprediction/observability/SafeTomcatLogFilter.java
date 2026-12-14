@@ -66,6 +66,11 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                 || (message == null && original == null)) {
             return FilterReply.NEUTRAL;
         }
+        // TurboFilters run before Logback checks the logger level. Preserve OFF and other
+        // configured thresholds while still denying the original record.
+        if (!level.isGreaterOrEqual(logger.getEffectiveLevel())) {
+            return FilterReply.DENY;
+        }
 
         String type = "unknown";
         String location = "unknown";

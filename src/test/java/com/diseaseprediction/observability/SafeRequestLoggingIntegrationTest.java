@@ -495,6 +495,17 @@ class SafeRequestLoggingIntegrationTest {
                         .isEqualTo("Server event type=unknown location=unknown");
             }
 
+            Logger disabled = logs.getLogger("org.apache.catalina.connector.Request");
+            Level previousLevel = disabled.getLevel();
+            disabled.setLevel(Level.OFF);
+            int beforeDisabled = secondEvents.records.size();
+            try {
+                disabled.error("disabled " + SECRET, failure("disabled"));
+            } finally {
+                disabled.setLevel(previousLevel);
+            }
+            assertThat(secondEvents.records).hasSize(beforeDisabled);
+
             // Capture a logging event at the original category to prove the whole formatted
             // message and throwable are suppressed while correlation stays on the replacement.
             Logger original = logs.getLogger("org.apache.catalina.core.ContainerBase.test");
