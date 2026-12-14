@@ -1,0 +1,128 @@
+package com.diseaseprediction.observability;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
+
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+import org.slf4j.Marker;
+
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/** Removes request data from selected server and MVC records before any appender sees it. */
+public final class SafeTomcatLogFilter extends TurboFilter {
+    private static final org.slf4j.Logger SAFE =
+            LoggerFactory.getLogger("com.diseaseprediction.observability.request_failure");
+    private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
+    private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
+
+    @Override
+    public FilterReply decide(
+            Marker marker,
+            Logger logger,
+            Level level,
+            String message,
+            Object[] arguments,
+            Throwable failure) {
+        String name = logger.getName();
+        boolean serverLogger =
+                name.startsWith("org.apache.catalina.")
+                        || name.startsWith("org.apache.coyote.")
+                        || name.startsWith("org.apache.tomcat.");
+        // These loggers can emit raw request bytes or a URL without a Throwable at TRACE/DEBUG.
+        if ((serverLogger || name.startsWith("org.springframework.web."))
+                && level.levelInt < Level.INFO_INT) {
+            return FilterReply.DENY;
+        }
+        boolean requestFailureLogger =
+                name.startsWith("org.apache.catalina.core.ContainerBase")
+                        || name.equals("org.apache.catalina.core.AsyncContextImpl")
+                        || name.equals("org.apache.catalina.connector.CoyoteAdapter")
+                        || name.equals("org.apache.catalina.connector.Request")
+                        || name.equals("org.apache.coyote.http11.Http11Processor");
+        boolean mvcResolverLogger =
+                name.equals(
+                                "org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver")
+                        || name.equals(
+                                "org.springframework.web.servlet.mvc.method.annotation.ExceptionHandlerExceptionResolver")
+                        || name.equals("org.springframework.web.servlet.PageNotFound")
+                        || name.equals(
+                                "org.springframework.web.servlet.resource.ResourceHandlerUtils")
+                        || name.equals(
+                                "org.springframework.web.servlet.resource.PathResourceResolver");
+        Throwable original = failure;
+        if (original == null
+                && arguments != null
+                && arguments.length > 0
+                && arguments[arguments.length - 1] instanceof Throwable trailing) {
+            original = trailing;
+        }
+        // A null message and no Throwable is a logging-enabled check, not an actual record.
+        // These categories may preformat private values even when no Throwable is passed.
+        if ((!requestFailureLogger && !mvcResolverLogger)
+                || (message == null && original == null)) {
+            return FilterReply.NEUTRAL;
+        }
+
+        String type = "unknown";
+        String location = "unknown";
+        try {
+            type = SafeExceptionDetails.type(original);
+            location = SafeExceptionDetails.location(original);
+        } catch (RuntimeException ignored) {
+            // Fail closed if a custom Throwable cannot provide safe details.
+        }
+        // Never reuse the original message: Tomcat may have already put the URL or exception
+        // message inside it. Logging here must not change the result of the request.
+        String replacement =
+                original == null
+                        ? "Server event type={} location={}"
+                        : "Request failed type={} location={}";
+        Map<String, String> originalMdc = null;
+        boolean mdcCaptured = false;
+        try {
+            originalMdc = MDC.getCopyOfContextMap();
+            mdcCaptured = true;
+            MDC.clear();
+            if (originalMdc != null) {
+                String traceId = originalMdc.get("traceId");
+                if (validId(traceId, TRACE_ID)) {
+                    MDC.put("traceId", traceId);
+                    String spanId = originalMdc.get("spanId");
+                    if (validId(spanId, SPAN_ID)) {
+                        MDC.put("spanId", spanId);
+                    }
+                }
+            }
+            if (level.isGreaterOrEqual(Level.ERROR)) {
+                SAFE.error(replacement, type, location);
+            } else if (level.isGreaterOrEqual(Level.WARN)) {
+                SAFE.warn(replacement, type, location);
+            } else {
+                SAFE.info(replacement, type, location);
+            }
+        } catch (RuntimeException ignored) {
+            // The original record is still suppressed if diagnostic logging fails.
+        } finally {
+            if (mdcCaptured) {
+                try {
+                    if (originalMdc == null) {
+                        MDC.clear();
+                    } else {
+                        MDC.setContextMap(originalMdc);
+                    }
+                } catch (RuntimeException ignored) {
+                    // A broken logging context must not alter HTTP error handling.
+                }
+            }
+        }
+        return FilterReply.DENY;
+    }
+
+    private static boolean validId(String value, Pattern pattern) {
+        return value != null && pattern.matcher(value).matches() && !value.matches("0+");
+    }
+}
