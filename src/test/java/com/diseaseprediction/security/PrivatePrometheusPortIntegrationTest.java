@@ -39,6 +39,9 @@ class PrivatePrometheusPortIntegrationTest {
     @Test
     void scrapeRequiresTheSeparateManagementListener() throws Exception {
         HttpClient client = HttpClient.newHttpClient();
+        HttpResponse<String> mappedResponse =
+                postJson(client, applicationPort, "/api/invitations/lookup", "{}");
+        assertEquals(400, mappedResponse.statusCode());
         assertEquals(
                 401,
                 get(client, applicationPort, "/private-canary?query=private-canary").statusCode());
@@ -46,8 +49,31 @@ class PrivatePrometheusPortIntegrationTest {
         assertEquals(200, privateResponse.statusCode());
         assertTrue(privateResponse.body().contains("jvm_memory"));
         assertTrue(privateResponse.body().contains("http_server_requests_seconds_bucket"));
+        assertTrue(
+                privateResponse
+                        .body()
+                        .lines()
+                        .filter(line -> line.startsWith("http_server_requests_seconds_"))
+                        .anyMatch(
+                                line ->
+                                        line.contains("method=\"POST\"")
+                                                && line.contains("status=\"400\"")
+                                                && line.contains(
+                                                        "uri=\"/api/invitations/lookup\"")),
+                "the mapped MVC request should have safe route labels in Prometheus; body="
+                        + privateResponse.body());
         assertFalse(privateResponse.body().contains("private-canary"));
         assertEquals(401, get(client, applicationPort, "/actuator/prometheus").statusCode());
+    }
+
+    private static HttpResponse<String> postJson(
+            HttpClient client, int port, String path, String body) throws Exception {
+        return client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private static HttpResponse<String> get(HttpClient client, int port, String path)

@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -26,6 +29,7 @@ import java.net.http.HttpResponse;
  * compose.yaml). The test reads the delivered message back through Mailpit's HTTP API.
  */
 @Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
 class SmtpEmailSenderMailpitTest {
 
     private static final int SMTP_PORT = 1025;
@@ -77,7 +81,7 @@ class SmtpEmailSenderMailpitTest {
     }
 
     @Test
-    void anUnreachableServerIsReportedAsADeliveryFailure() {
+    void anUnreachableServerIsReportedWithoutLoggingMessageContent(CapturedOutput output) {
         SmtpEmailSender sender =
                 new SmtpEmailSender(
                         mailSender(closedPort()),
@@ -87,10 +91,19 @@ class SmtpEmailSenderMailpitTest {
                         () ->
                                 sender.send(
                                         new EmailMessage(
-                                                "dr@example.com", "Subject", "Body with a secret")))
+                                                "recipient-canary@example.test",
+                                                "subject-canary",
+                                                "body-canary invitation-token-canary")))
                 .isInstanceOf(EmailDeliveryException.class)
-                .hasMessageNotContaining("dr@example.com")
-                .hasMessageNotContaining("secret");
+                .hasMessageNotContaining("recipient-canary")
+                .hasMessageNotContaining("invitation-token-canary");
+
+        assertThat(output)
+                .contains("Email delivery failed type=MailSendException")
+                .doesNotContain("recipient-canary")
+                .doesNotContain("subject-canary")
+                .doesNotContain("body-canary")
+                .doesNotContain("invitation-token-canary");
     }
 
     @Test

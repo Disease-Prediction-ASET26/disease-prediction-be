@@ -18,6 +18,7 @@ public final class SafeTomcatLogFilter extends TurboFilter {
             LoggerFactory.getLogger("com.diseaseprediction.observability.request_failure");
     private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
+    private static final Pattern PSEUDONYMOUS_ACTOR = Pattern.compile("usr_[0-9a-f]{32}");
 
     @Override
     public FilterReply decide(
@@ -100,6 +101,10 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                     if (validId(spanId, SPAN_ID)) {
                         MDC.put("spanId", spanId);
                     }
+                }
+                String actor = originalMdc.get("enduser.pseudo.id");
+                if (validId(actor, PSEUDONYMOUS_ACTOR)) {
+                    MDC.put("enduser.pseudo.id", actor);
                 }
             }
             if (level.isGreaterOrEqual(Level.ERROR)) {

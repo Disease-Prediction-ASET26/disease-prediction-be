@@ -175,7 +175,7 @@ jobs:
     - name: Restore Maven artifacts from the build
       run: tar -C "$HOME/.m2" -xf "$RUNNER_TEMP/backend-maven-repository.tar"
     - name: Run unit tests
-      run: bash mvnw -B -ntp -Dtest=AssessmentControllerTest,FieldEncryptorTest,HttpPredictionClientTest,AssessmentApiServiceTest -Dsurefire.failIfNoSpecifiedTests=true test
+      run: bash mvnw -B -ntp -Dtest=AssessmentControllerTest,FieldEncryptorTest,HttpPredictionClientTest,AssessmentApiServiceTest,SafeSpanExporterTest,SafeExceptionDetailsTest,SafeRequestLoggingIntegrationTest,SafeTomcatLoggingInstallerTest,RequestCompletionLoggingFilterTest,TraceActorIdGeneratorTest,TraceActorInterceptorTest,TraceActorObservationFilterTest,HankoSessionCheckFilterTest,ReportRoutingServiceTest,AccountAdminServiceLoggingTest,AdminNotificationListenerTest,InvitationEmailListenerTest,InvitationServiceLoggingTest -Dsurefire.failIfNoSpecifiedTests=true test
   integration-test:
     if: ${{ needs.changes.outputs.integration_test == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
       && github.event.action != 'closed' }}
@@ -206,7 +206,7 @@ jobs:
     - name: Generate a temporary encryption key
       run: echo "DATA_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
     - name: Run Testcontainers integration tests
-      run: bash mvnw -B -ntp -Dtest=DiseasePredictionBeApplicationTests,UserPersistenceTest -Dsurefire.failIfNoSpecifiedTests=true test
+      run: bash mvnw -B -ntp -Dtest=DiseasePredictionBeApplicationTests,UserPersistenceTest,ApiSecurityIntegrationTest,PrivatePrometheusPortIntegrationTest,TracePropagationIntegrationTest,SmtpEmailSenderMailpitTest -Dsurefire.failIfNoSpecifiedTests=true test
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: ${{ always() }}
       with:

@@ -195,8 +195,7 @@ public class AccountAdminService {
         reports.saveAllAndFlush(open);
         if (!open.isEmpty()) {
             log.info(
-                    "Doctor {} deactivated: {} report(s) handed on, {} back to DRAFT",
-                    doctor.getId(),
+                    "Doctor deactivated: {} report(s) handed on, {} back to DRAFT",
                     handedOver,
                     open.size() - handedOver);
         }
