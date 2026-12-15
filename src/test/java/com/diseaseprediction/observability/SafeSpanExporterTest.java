@@ -78,6 +78,36 @@ class SafeSpanExporterTest {
     }
 
     @Test
+    void preservesReviewedHttpRouteWhenMethodIsMissing() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST /api/assessments/private-canary-id")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("http.route", "/api/assessments/{assessmentId}");
+        original.setAttribute("url.path", "/api/assessments/private-canary-id");
+        original.setAttribute("url.full", "https://example.test/api/assessments/private-canary-id");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("/api/assessments/{assessmentId}", span.getName());
+        assertEquals(
+                "/api/assessments/{assessmentId}",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.path")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
     void namesKnownPredictionClientOperationsWithoutExportingTheirPathsOrUrls() {
         CapturingExporter destination = new CapturingExporter();
         SdkTracerProvider provider =
@@ -130,6 +160,30 @@ class SafeSpanExporterTest {
         assertEquals(
                 "/predict/followup",
                 span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void namesKnownPredictionClientPathWhenMethodIsMissing() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("private-canary-name")
+                        .setSpanKind(SpanKind.CLIENT)
+                        .startSpan();
+        original.setAttribute("url.full", "https://private-host/predict/followup?private=canary");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("/predict/followup", span.getName());
         assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
         provider.close();
