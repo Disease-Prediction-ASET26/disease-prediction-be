@@ -285,6 +285,59 @@ class SafeSpanExporterTest {
     }
 
     @Test
+    void preservesReviewedHttpRouteWhenMethodIsInvalid() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST /api/assessments/private-canary-id")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("http.request.method", "POST private-canary");
+        original.setAttribute("http.route", "/api/assessments/{assessmentId}");
+        original.setAttribute("url.path", "/api/assessments/private-canary-id");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("/api/assessments/{assessmentId}", span.getName());
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertEquals(
+                "/api/assessments/{assessmentId}",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void preservesOnlyExplicitlyApprovedBackendStageNames() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span approved =
+                provider.get("test").spanBuilder("assessment.persistence.create").startSpan();
+        approved.end();
+        Span unapproved =
+                provider.get("test")
+                        .spanBuilder("assessment.persistence.private-canary")
+                        .startSpan();
+        unapproved.end();
+
+        assertEquals("assessment.persistence.create", destination.spans.get(0).getName());
+        assertEquals("operation", destination.spans.get(1).getName());
+        assertTrue(destination.spans.stream().allMatch(span -> span.getAttributes().isEmpty()));
+        provider.close();
+    }
+
+    @Test
     void namesKnownPredictionClientOperationsWithoutExportingTheirPathsOrUrls() {
         CapturingExporter destination = new CapturingExporter();
         SdkTracerProvider provider =
@@ -422,7 +475,7 @@ class SafeSpanExporterTest {
         assertEquals(
                 404L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
-        assertEquals("operation", span.getName());
+        assertEquals("/api/assessments", span.getName());
         provider.close();
     }
 

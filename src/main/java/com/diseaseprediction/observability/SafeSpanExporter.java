@@ -99,11 +99,15 @@ final class SafeSpanExporter implements SpanExporter {
         @Override
         public String getName() {
             String method = safeMethod();
+            String route = safeRoute();
             if (method == null && hasMethodAttribute()) {
-                return "operation";
+                return route == null ? "operation" : route;
             }
 
-            String route = safeRoute();
+            if (source.getKind() == SpanKind.INTERNAL
+                    && SafeHttpRoutes.INTERNAL_SPANS.contains(source.getName())) {
+                return source.getName();
+            }
             if (source.getKind() == SpanKind.CLIENT) {
                 if (route != null && SafeHttpRoutes.CLIENT_PATHS.contains(route)) {
                     return routeName(method, route);

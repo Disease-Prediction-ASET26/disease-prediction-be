@@ -30,6 +30,14 @@ final class SafeHttpRoutes {
                     "/api/assessments/{assessmentId}");
     static final Set<String> CLIENT_PATHS =
             Set.of("/predict", "/predict/followup", "/sessions/validate");
+    static final Set<String> INTERNAL_SPANS =
+            Set.of(
+                    "assessment.profile.lookup",
+                    "assessment.persistence.create",
+                    "assessment.persistence.read",
+                    "assessment.persistence.update",
+                    "assessment.persistence.list",
+                    "assessment.report.send");
 
     private SafeHttpRoutes() {}
 }

@@ -151,6 +151,13 @@ correlation fields after authentication. Expected 4xx responses log at INFO;
 5xx responses log at ERROR. Request URLs, query strings, headers, bodies, and
 exception text are not included.
 
+Assessment traces add fixed spans for patient lookup, assessment persistence,
+and report sending. The `disease_prediction_backend_stage_duration` histogram
+uses the same six fixed stage names; its only label is `stage`. The AI call has
+its own client span, while the HTTP request metric remains the per-endpoint
+latency view. No patient or clinical values are stage attributes or metric
+labels.
+
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
 set to a more verbose level. Selected embedded Tomcat failure records and
