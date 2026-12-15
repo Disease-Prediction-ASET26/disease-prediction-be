@@ -16,6 +16,7 @@ import io.opentelemetry.sdk.trace.data.SpanData;
 import io.opentelemetry.sdk.trace.data.StatusData;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 
+import java.net.URI;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -24,6 +25,30 @@ import java.util.Set;
 final class SafeSpanExporter implements SpanExporter {
     private static final Set<String> METHODS =
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
+    private static final Set<String> HTTP_ROUTES =
+            Set.of(
+                    "/api/me",
+                    "/api/me/consents",
+                    "/api/invitations/lookup",
+                    "/api/me/invitation",
+                    "/api/doctor/reports",
+                    "/api/doctor/reports/{reportId}",
+                    "/api/doctor/reports/{reportId}/review",
+                    "/api/admin/invitations",
+                    "/api/admin/invitations/{invitationId}/resend",
+                    "/api/admin/invitations/{invitationId}/revoke",
+                    "/api/admin/users",
+                    "/api/admin/users/{userId}/deactivate",
+                    "/api/admin/users/{userId}/reactivate",
+                    "/api/admin/doctors/{userId}/verify",
+                    "/api/admin/audit-events",
+                    "/api/admin/overview",
+                    "/api/assessments",
+                    "/api/assessments/followup",
+                    "/api/assessments/{assessmentId}/report/send",
+                    "/api/assessments/{assessmentId}");
+    private static final Set<String> HTTP_CLIENT_PATHS =
+            Set.of("/predict", "/predict/followup", "/sessions/validate");
     private static final Set<String> ENVIRONMENTS = Set.of("development", "production", "local");
     private final SpanExporter delegate;
     private final Resource resource;
@@ -63,14 +88,68 @@ final class SafeSpanExporter implements SpanExporter {
                 AttributeKey.stringKey("http.status_code");
         private static final AttributeKey<Long> RESPONSE_STATUS =
                 AttributeKey.longKey("http.response.status_code");
+        private static final AttributeKey<String> ROUTE = AttributeKey.stringKey("http.route");
+        private static final AttributeKey<String> URL_PATH = AttributeKey.stringKey("url.path");
+        private static final AttributeKey<String> HTTP_TARGET =
+                AttributeKey.stringKey("http.target");
+        private static final AttributeKey<String> URL_FULL = AttributeKey.stringKey("url.full");
+        private static final AttributeKey<String> HTTP_URL = AttributeKey.stringKey("http.url");
 
         @Override
         public String getName() {
-            String method = getAttributes().get(REQUEST_METHOD);
+            String method = safeMethod();
             if (method == null) {
-                method = getAttributes().get(METHOD);
+                return "operation";
             }
-            return method == null ? "operation" : method + " request";
+
+            String route = source.getAttributes().get(ROUTE);
+            if (source.getKind() == SpanKind.CLIENT) {
+                if (route != null && HTTP_CLIENT_PATHS.contains(route)) {
+                    return method + " " + route;
+                }
+                String path = clientPath();
+                if (path != null && HTTP_CLIENT_PATHS.contains(path)) {
+                    return method + " " + path;
+                }
+            }
+
+            if (route != null && HTTP_ROUTES.contains(route)) {
+                return method + " " + route;
+            }
+
+            return method + " request";
+        }
+
+        private String clientPath() {
+            Attributes attributes = source.getAttributes();
+            String path = attributes.get(URL_PATH);
+            if (path == null) {
+                path = attributes.get(HTTP_TARGET);
+            }
+            if (path != null) {
+                return path;
+            }
+
+            String url = attributes.get(URL_FULL);
+            if (url == null) {
+                url = attributes.get(HTTP_URL);
+            }
+            if (url == null) {
+                return null;
+            }
+            try {
+                return URI.create(url).getRawPath();
+            } catch (IllegalArgumentException ignored) {
+                return null;
+            }
+        }
+
+        private String safeMethod() {
+            String method = source.getAttributes().get(REQUEST_METHOD);
+            if (method == null) {
+                method = source.getAttributes().get(METHOD);
+            }
+            return method != null && METHODS.contains(method) ? method : null;
         }
 
         @Override
@@ -82,6 +161,13 @@ final class SafeSpanExporter implements SpanExporter {
                 if (value != null && METHODS.contains(value)) {
                     safe.put(key, value);
                 }
+            }
+            String route = attributes.get(ROUTE);
+            if (route != null
+                    && (HTTP_ROUTES.contains(route)
+                            || (source.getKind() == SpanKind.CLIENT
+                                    && HTTP_CLIENT_PATHS.contains(route)))) {
+                safe.put(ROUTE, route);
             }
             String status = attributes.get(STATUS);
             if (status != null && status.matches("[1-5][0-9][0-9]")) {

@@ -10,6 +10,9 @@ import com.diseaseprediction.api.model.Urgency;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -38,22 +41,30 @@ public class HttpPredictionClient implements PredictionClient {
 
     private final RestClient restClient;
     private final int topK;
+    private final Tracer tracer;
 
     @Autowired
     public HttpPredictionClient(
             RestClient.Builder builder,
             @Value("${app.prediction.base-url:http://localhost:8000}") String baseUrl,
-            @Value("${app.prediction.top-k:5}") int topK) {
+            @Value("${app.prediction.top-k:5}") int topK,
+            Tracer tracer) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(2));
         requestFactory.setReadTimeout(Duration.ofSeconds(90));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.topK = topK;
+        this.tracer = tracer;
     }
 
     HttpPredictionClient(RestClient restClient, int topK) {
+        this(restClient, topK, null);
+    }
+
+    HttpPredictionClient(RestClient restClient, int topK, Tracer tracer) {
         this.restClient = restClient;
         this.topK = topK;
+        this.tracer = tracer;
     }
 
     @Override
@@ -90,6 +101,30 @@ public class HttpPredictionClient implements PredictionClient {
 
     /** POST a body to the prediction service and map transport errors to HTTP statuses. */
     private AiPredictionResponse call(String path, Object body) {
+        if (tracer == null) {
+            return performPredictionRequest(path, body);
+        }
+
+        Span span =
+                tracer.spanBuilder()
+                        .name("prediction.client")
+                        .kind(Span.Kind.CLIENT)
+                        .tag("http.request.method", "POST")
+                        .tag("http.route", path)
+                        .start();
+        try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
+            try {
+                return performPredictionRequest(path, body);
+            } catch (RuntimeException exception) {
+                span.error(exception);
+                throw exception;
+            }
+        } finally {
+            span.end();
+        }
+    }
+
+    private AiPredictionResponse performPredictionRequest(String path, Object body) {
         AiPredictionResponse response;
         try {
             response =

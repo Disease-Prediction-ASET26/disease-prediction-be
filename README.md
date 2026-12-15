@@ -120,8 +120,13 @@ authentication, and only on that distinct port.
 Set `TRACING_ENABLED=true` to export sampled OpenTelemetry traces. Set
 `TRACING_ENDPOINT` to the private collector's complete `/v1/traces` URL and
 `TRACING_SAMPLE_RATE` between `0` and `1` (default `0.1`). The exporter uses a
-bounded asynchronous queue. It allows only HTTP methods and status codes in
-span attributes and removes URLs, exception messages, events, and trace state.
+bounded asynchronous queue. It allows only HTTP methods, status codes, and
+reviewed API route templates in span attributes. Known prediction and identity
+client calls use fixed operation names. Prediction client spans are explicitly
+named `POST /predict` and `POST /predict/followup`; server span names use the
+HTTP method and one of the reviewed `/api/...` route templates. URLs, query
+strings, SQL, exception messages, events, trace state, and unknown attributes
+are removed; unknown routes keep a generic span name.
 Keep request bodies and personal data out of logs and any new instrumentation.
 The console log correlation pattern renders trace and span IDs, so Grafana can
 link sampled request logs to a trace. Unsampled traces may not be retained.
