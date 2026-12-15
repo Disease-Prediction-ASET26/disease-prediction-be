@@ -122,9 +122,11 @@ Set `TRACING_ENABLED=true` to export sampled OpenTelemetry traces. Set
 `TRACING_SAMPLE_RATE` between `0` and `1` (default `0.1`). The exporter uses a
 bounded asynchronous queue. It allows only HTTP methods, status codes, and
 reviewed API route templates in span attributes. Known prediction and identity
-client calls use fixed operation names. Prediction client spans are explicitly
-named `POST /predict` and `POST /predict/followup`; server span names use the
-HTTP method and one of the reviewed `/api/...` route templates. URLs, query
+client calls use fixed operation names. Prediction client spans include the
+HTTP method when present, for example `POST /predict` and
+`POST /predict/followup`. Server span names include the method when available
+and one of the reviewed `/api/...` route templates. When method metadata is
+absent, an exact reviewed route or path template is used alone. URLs, query
 strings, SQL, exception messages, events, trace state, and unknown attributes
 are removed; unknown routes keep a generic span name.
 Keep request bodies and personal data out of logs and any new instrumentation.
