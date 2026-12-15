@@ -2,6 +2,7 @@ package com.diseaseprediction.observability;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.opentelemetry.api.common.AttributeKey;
@@ -22,7 +23,7 @@ import java.util.List;
 
 class SafeSpanExporterTest {
     @Test
-    void removesSensitiveNamesAttributesEventsAndErrorMessages() {
+    void preservesReviewedHttpRouteWhileRemovingSensitiveData() {
         CapturingExporter destination = new CapturingExporter();
         SdkTracerProvider provider =
                 SdkTracerProvider.builder()
@@ -36,7 +37,12 @@ class SafeSpanExporterTest {
                         .setSpanKind(SpanKind.SERVER)
                         .startSpan();
         original.setAttribute("http.request.method", "POST");
+        original.setAttribute("http.route", "/api/assessments/{assessmentId}");
+        original.setAttribute("url.path", "/api/assessments/private-canary-id");
         original.setAttribute("url.full", "https://example.test/?private-canary");
+        original.setAttribute("http.target", "/api/assessments/private-canary-id?private=canary");
+        original.setAttribute("db.statement", "SELECT private-canary");
+        original.setAttribute("private.attribute", "private-canary");
         original.setAttribute("http.response.status_code", 500L);
         original.recordException(new RuntimeException("private-canary-exception"));
         original.setStatus(StatusCode.ERROR, "private-canary-error");
@@ -50,16 +56,142 @@ class SafeSpanExporterTest {
                 "development",
                 span.getResource()
                         .getAttribute(AttributeKey.stringKey("deployment.environment.name")));
-        assertEquals("POST request", span.getName());
+        assertEquals("POST /api/assessments/{assessmentId}", span.getName());
         assertEquals(
                 "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
         assertEquals(
                 500L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertEquals(
+                "/api/assessments/{assessmentId}",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.path")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("http.target")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("db.statement")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("private.attribute")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
         assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
         assertEquals("", span.getStatus().getDescription());
         assertTrue(span.getEvents().isEmpty());
         assertTrue(span.getLinks().isEmpty());
+        provider.close();
+    }
+
+    @Test
+    void namesKnownPredictionClientOperationsWithoutExportingTheirPathsOrUrls() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST https://private-host/predict/followup?private=canary")
+                        .setSpanKind(SpanKind.CLIENT)
+                        .startSpan();
+        original.setAttribute("http.request.method", "POST");
+        original.setAttribute("url.full", "http://private-host/predict/followup?private=canary");
+        original.setAttribute("http.response.status_code", 200L);
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("POST /predict/followup", span.getName());
+        assertEquals(
+                "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.path")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void preservesReviewedPredictionClientRoute() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("prediction.client")
+                        .setSpanKind(SpanKind.CLIENT)
+                        .startSpan();
+        original.setAttribute("http.request.method", "POST");
+        original.setAttribute("http.route", "/predict/followup");
+        original.setAttribute("url.full", "http://private-host/predict/followup?private=canary");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("POST /predict/followup", span.getName());
+        assertEquals(
+                "/predict/followup",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void usesGenericNameForUnknownRoutes() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST /api/users/private-canary?private=canary")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("http.request.method", "POST");
+        original.setAttribute("http.route", "/api/users/private-canary");
+        original.setAttribute("http.response.status_code", 404L);
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("POST request", span.getName());
+        assertEquals(
+                "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertEquals(
+                404L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void rejectsMethodsOutsideTheAllowlist() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST /api/assessments")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("http.request.method", "OTHER");
+        original.setAttribute("http.route", "/api/assessments");
+        original.setAttribute("http.response.status_code", 404L);
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertEquals(
+                "/api/assessments", span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertEquals(
+                404L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        assertEquals("operation", span.getName());
         provider.close();
     }
 

@@ -98,6 +98,11 @@ class TracePropagationIntegrationTest {
         assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
         synchronized (EXPORTS) {
             assertFalse(EXPORTS.isEmpty());
+            assertTrue(
+                    EXPORTS.stream().anyMatch(bytes -> containsSpanName(bytes, "POST /predict")),
+                    "the sanitized AI client span should retain its fixed operation name; "
+                            + "exported spans="
+                            + exportedSpanNames(EXPORTS));
             for (byte[] bytes : EXPORTS) {
                 assertFalse(
                         new String(bytes, StandardCharsets.ISO_8859_1).contains("private-canary"));
@@ -188,6 +193,37 @@ class TracePropagationIntegrationTest {
         } catch (InvalidProtocolBufferException e) {
             throw new AssertionError("Collector received invalid OTLP protobuf", e);
         }
+    }
+
+    private static boolean containsSpanName(byte[] data, String expectedName) {
+        try {
+            ExportTraceServiceRequest request = ExportTraceServiceRequest.parseFrom(data);
+            return request.getResourceSpansList().stream()
+                    .flatMap(resource -> resource.getScopeSpansList().stream())
+                    .flatMap(scope -> scope.getSpansList().stream())
+                    .anyMatch(span -> span.getName().equals(expectedName));
+        } catch (InvalidProtocolBufferException e) {
+            throw new AssertionError("Collector received invalid OTLP protobuf", e);
+        }
+    }
+
+    private static List<String> exportedSpanNames(List<byte[]> exports) {
+        return exports.stream()
+                .flatMap(
+                        data -> {
+                            try {
+                                return ExportTraceServiceRequest.parseFrom(data)
+                                        .getResourceSpansList()
+                                        .stream()
+                                        .flatMap(resource -> resource.getScopeSpansList().stream())
+                                        .flatMap(scope -> scope.getSpansList().stream())
+                                        .map(span -> span.getName() + span.getAttributesList());
+                            } catch (InvalidProtocolBufferException e) {
+                                throw new AssertionError(
+                                        "Collector received invalid OTLP protobuf", e);
+                            }
+                        })
+                .toList();
     }
 
     private static String predictionBaseUrl() {
