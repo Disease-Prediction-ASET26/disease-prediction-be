@@ -1,6 +1,7 @@
 package com.diseaseprediction.security.access;
 
 import com.diseaseprediction.domain.enums.AccessOutcome;
+import com.diseaseprediction.observability.SafeExceptionDetails;
 
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -62,11 +63,12 @@ public class AccessAuditAspect {
                     verdict.reasonCode());
         } catch (RuntimeException auditFailure) {
             log.error(
-                    "Could not record access audit event {} {} {}",
+                    "Could not record access audit event {} {} {} type={} location={}",
                     audited.action(),
                     audited.resource(),
                     verdict.outcome(),
-                    auditFailure);
+                    SafeExceptionDetails.type(auditFailure),
+                    SafeExceptionDetails.location(auditFailure));
         }
         if (verdict.outcome() == AccessOutcome.DENIED) {
             log.info(
@@ -86,9 +88,9 @@ public class AccessAuditAspect {
             return expressions.resourceId(call, audited.resourceId(), result);
         } catch (RuntimeException unreadable) {
             log.warn(
-                    "Could not read the audited resource id with {}",
-                    audited.resourceId(),
-                    unreadable);
+                    "Could not read the audited resource id type={} location={}",
+                    SafeExceptionDetails.type(unreadable),
+                    SafeExceptionDetails.location(unreadable));
             return null;
         }
     }

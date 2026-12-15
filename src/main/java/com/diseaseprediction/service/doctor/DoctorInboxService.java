@@ -10,6 +10,7 @@ import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
 import com.diseaseprediction.domain.enums.AccessAction;
+import com.diseaseprediction.domain.enums.AccountStatus;
 import com.diseaseprediction.domain.enums.ResourceType;
 import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.security.access.AuditedAccess;
@@ -57,7 +58,10 @@ public class DoctorInboxService {
     @Transactional(readOnly = true)
     public List<DoctorReportSummary> listReports() {
         Doctor doctor = profileService.requireVerifiedDoctor();
-        return reports.findByDoctorIdOrderByCreatedAtDesc(doctor.getId()).stream()
+        return reports
+                .findByDoctorIdAndAssessmentPatientStatusOrderByCreatedAtDesc(
+                        doctor.getId(), AccountStatus.ACTIVE)
+                .stream()
                 .map(this::summary)
                 .toList();
     }
@@ -101,10 +105,14 @@ public class DoctorInboxService {
         return detail(report);
     }
 
-    /** One report, only if routed to the signed-in verified doctor. */
+    /**
+     * One report, only if routed to the signed-in verified doctor and its patient is active. A
+     * deactivated patient's report is a 404, like a foreign one.
+     */
     private StoredReport load(UUID reportId) {
         Doctor doctor = profileService.requireVerifiedDoctor();
-        return reports.findByIdAndDoctorId(reportId, doctor.getId())
+        return reports.findByIdAndDoctorIdAndAssessmentPatientStatus(
+                        reportId, doctor.getId(), AccountStatus.ACTIVE)
                 .orElseThrow(ApiProblemException::reportNotFound);
     }
 

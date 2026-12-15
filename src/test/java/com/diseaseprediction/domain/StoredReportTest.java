@@ -141,4 +141,45 @@ class StoredReportTest {
         assertNull(report.getReviewedAt());
         assertEquals(List.of(), List.of());
     }
+
+    // MDD Iteration 12c: the doctor was deactivated before reviewing.
+
+    @Test
+    void anOpenedReportIsHandedOverAndSentAgain() {
+        StoredReport report = draftReport();
+        report.sendTo(doctor(), WHEN);
+        report.open();
+        Doctor other = new Doctor("sub-2", "other@example.com", "Dr Two", "Cardiology", "LIC-2");
+
+        report.handOverTo(other, WHEN.plusHours(1));
+
+        assertSame(other, report.getDoctor());
+        assertEquals(ReportStatus.SENT, report.getStatus());
+        assertEquals(WHEN.plusHours(1), report.getSentAt());
+    }
+
+    @Test
+    void aSentReportCanReturnToDraft() {
+        StoredReport report = draftReport();
+        report.sendTo(doctor(), WHEN);
+
+        report.returnToDraft();
+
+        assertEquals(ReportStatus.DRAFT, report.getStatus());
+        assertNull(report.getDoctor());
+        assertNull(report.getSentAt());
+    }
+
+    @Test
+    void draftAndReviewedReportsDoNotChangeDoctor() {
+        StoredReport draft = draftReport();
+        assertThrows(IllegalStateException.class, draft::returnToDraft);
+        assertThrows(IllegalStateException.class, () -> draft.handOverTo(doctor(), WHEN));
+
+        StoredReport reviewed = draftReport();
+        reviewed.sendTo(doctor(), WHEN);
+        reviewed.review("Notes", WHEN);
+        assertThrows(IllegalStateException.class, reviewed::returnToDraft);
+        assertThrows(IllegalStateException.class, () -> reviewed.handOverTo(doctor(), WHEN));
+    }
 }

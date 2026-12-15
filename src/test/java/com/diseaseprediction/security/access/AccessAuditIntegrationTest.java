@@ -219,6 +219,24 @@ class AccessAuditIntegrationTest extends AuthenticatedApiTest {
         assertThat(anonymousDenials("rollback-probe")).isEqualTo(before + 1);
     }
 
+    /**
+     * The database constraints must accept every value the code can audit. A rejected insert is
+     * only logged by {@link AccessAuditAspect}, so without this check a new enum value silently
+     * drops its audit rows.
+     */
+    @Test
+    void everyActionResourceAndOutcomeCanBeStored() {
+        for (AccessAction action : AccessAction.values()) {
+            for (ResourceType resource : ResourceType.values()) {
+                for (AccessOutcome outcome : AccessOutcome.values()) {
+                    AccessAuditEvent event =
+                            auditTrail.record(action, resource, null, outcome, "enum-probe");
+                    assertThat(auditEvents.findById(event.getId())).isPresent();
+                }
+            }
+        }
+    }
+
     @Test
     void theAuditTableIsAppendOnly() {
         AccessAuditEvent event =

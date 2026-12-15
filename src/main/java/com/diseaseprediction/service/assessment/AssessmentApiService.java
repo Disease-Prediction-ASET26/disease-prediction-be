@@ -26,6 +26,7 @@ import com.diseaseprediction.service.prediction.PredictionClient;
 import com.diseaseprediction.service.profile.ProfileService;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -103,8 +104,7 @@ public class AssessmentApiService {
                         snapshots.write(FollowUpState.start(result)),
                         0,
                         snapshots.write(result),
-                        isFinal(result),
-                        result);
+                        isFinal(result));
         return response(stored.getId(), result);
     }
 
@@ -166,8 +166,7 @@ public class AssessmentApiService {
                 stored.getVersion(),
                 snapshots.write(state.after(result)),
                 snapshots.write(result),
-                isFinal(result),
-                result);
+                isFinal(result));
         return response(stored.getId(), result);
     }
 
@@ -211,6 +210,17 @@ public class AssessmentApiService {
                 .report(reportSummary(report));
     }
 
+    @AuditedAccess(
+            action = AccessAction.UPDATE,
+            resource = ResourceType.ASSESSMENT,
+            resourceId = "#assessmentId")
+    @RequiresActiveConsent
+    @OwnedResource(resource = ResourceType.ASSESSMENT, id = "#assessmentId")
+    @Transactional
+    public ReportSummary sendAssessmentReport(UUID assessmentId) {
+        return reportSummary(history.sendReport(assessmentId));
+    }
+
     /** The report as the patient reads it, including the doctor's response once reviewed. */
     private static ReportSummary reportSummary(StoredReport report) {
         return new ReportSummary()
@@ -252,8 +262,7 @@ public class AssessmentApiService {
                         snapshots.write(state.after(result)),
                         Math.max(roundsUsed, 0),
                         snapshots.write(result),
-                        isFinal(result),
-                        result);
+                        isFinal(result));
         return response(stored.getId(), result);
     }
 

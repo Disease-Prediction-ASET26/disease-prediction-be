@@ -109,6 +109,55 @@ returns 422. Network failures return 503; other prediction-service errors
 return 502. Set `PREDICTION_SERVICE_BASE_URL=http://ai:8000` in Kubernetes or
 use the matching service name in the Docker Compose profile.
 
+## Request telemetry
+
+The application can expose Prometheus metrics on a separate management port.
+Set `MANAGEMENT_PORT` to a private, nonzero port different from the application
+port and allow only the monitoring agent to reach it. The default `-1`
+disables the listener. Only `GET /actuator/prometheus` is exposed without
+authentication, and only on that distinct port.
+
+Set `TRACING_ENABLED=true` to export sampled OpenTelemetry traces. Set
+`TRACING_ENDPOINT` to the private collector's complete `/v1/traces` URL and
+`TRACING_SAMPLE_RATE` between `0` and `1` (default `0.1`). The exporter uses a
+bounded asynchronous queue. It allows only HTTP methods and status codes in
+span attributes and removes URLs, exception messages, events, and trace state.
+Keep request bodies and personal data out of logs and any new instrumentation.
+The console log correlation pattern renders trace and span IDs, so Grafana can
+link sampled request logs to a trace. Unsampled traces may not be retained.
+
+The backend requires Logback for request-log protection. It suppresses DEBUG and
+TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
+set to a more verbose level. Selected embedded Tomcat failure records and
+Spring MVC's default exception-resolver records are replaced with a fixed
+diagnostic. When available, that diagnostic includes only the exception type
+and the first application class and line. It copies only valid current trace
+and span IDs into the replacement record, then restores the caller's logging
+context. Tomcat may log a failure after the request trace has closed, so that
+replacement may have no trace ID. The original message, exception, and causes
+are discarded.
+Access-audit and bootstrap-invitation failures use the same safe details.
+
+This protection covers the named loggers in the [request log filter](src/main/java/com/diseaseprediction/observability/SafeTomcatLogFilter.java), not
+all application, library, SQL, authentication, or access logs. Do not log
+request data in those paths or enable verbose logging for them. Spring MVC's
+interceptor cleanup and response-status resolver failure loggers are not
+covered; review their logging before adding interceptors or changing exception
+handling. The application
+checks at startup that Logback is active and Java Util Logging (JUL) routes through
+the SLF4J bridge. It rejects custom JUL configuration files, configuration classes,
+and log managers. Modifying the JDK's default JUL configuration, adding handlers
+later, changing logger parents, or replacing the logging backend is unsupported. A normal Logback
+context reset reinstalls the filter, but there can be a gap during the reset;
+do not reset or reload logging while requests are active. Directly clearing
+the filter list is unsupported. Other server containers and nonstandard logging
+configurations have not been tested. The filter does not change HTTP response
+handling.
+
+The tracing integration test uses separate local prediction and collector stubs to
+check that the prediction client continues during collector failures and that new
+exports resume. It does not exercise authenticated assessment persistence.
+
 ## Tests and coverage
 
 The tests need **Docker running**: database tests use [Testcontainers](https://testcontainers.com)

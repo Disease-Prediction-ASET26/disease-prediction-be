@@ -9,9 +9,11 @@ import static org.mockito.Mockito.when;
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
+import com.diseaseprediction.domain.enums.AccountStatus;
 import com.diseaseprediction.domain.enums.ReportStatus;
 import com.diseaseprediction.repository.DoctorRepository;
 
@@ -67,7 +69,8 @@ class ReportRoutingServiceTest {
     void routesToAMatchingVerifiedDoctorAndMarksTheReportSent() {
         StoredReport report = draftReportSpy();
         Doctor doctor = verifiedDoctor("Cardiology");
-        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology")).thenReturn(List.of(doctor));
+        when(doctors.findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE))
+                .thenReturn(List.of(doctor));
 
         routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
 
@@ -78,20 +81,21 @@ class ReportRoutingServiceTest {
     @Test
     void routesOnTheRankOneSpecialtyNotALowerRank() {
         StoredReport report = draftReportSpy();
-        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology"))
+        when(doctors.findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE))
                 .thenReturn(List.of(verifiedDoctor("Cardiology")));
 
         routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
 
         // "X" was rank 2; it must not drive routing.
-        verify(doctors).findBySpecialtyAndVerifiedTrue("Cardiology");
+        verify(doctors).findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE);
         assertEquals(ReportStatus.SENT, report.getStatus());
     }
 
     @Test
     void staysDraftWhenNoVerifiedDoctorMatches() {
         StoredReport report = draftReportSpy();
-        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology")).thenReturn(List.of());
+        when(doctors.findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE))
+                .thenReturn(List.of());
 
         routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
 
@@ -120,6 +124,19 @@ class ReportRoutingServiceTest {
     }
 
     @Test
+    void leavesEmergencyReportsUnassignedEvenWithAMatchingSpecialty() {
+        StoredReport report = draftReportSpy();
+        StoredAssessment assessment = mock(StoredAssessment.class);
+
+        routing.route(
+                assessment, resultWithTopSpecialty("Cardiology").highestUrgency(Urgency.EMERGENCY));
+
+        assertEquals(ReportStatus.DRAFT, report.getStatus());
+        assertNull(report.getDoctor());
+        verifyNoInteractions(doctors);
+    }
+
+    @Test
     void doesNothingWhenTheReportIsNotDraft() {
         StoredReport report = draftReportSpy();
         report.sendTo(verifiedDoctor("Cardiology"), OffsetDateTime.now());
@@ -134,12 +151,13 @@ class ReportRoutingServiceTest {
         StoredReport report = draftReportSpy();
         Doctor a = verifiedDoctor("Cardiology");
         Doctor b = verifiedDoctor("Cardiology");
-        when(doctors.findBySpecialtyAndVerifiedTrue("Cardiology")).thenReturn(List.of(a, b));
+        when(doctors.findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE))
+                .thenReturn(List.of(a, b));
 
         routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
 
         // Whichever is chosen, it is one of the candidates and the report is SENT.
         assertEquals(ReportStatus.SENT, report.getStatus());
-        verify(doctors).findBySpecialtyAndVerifiedTrue("Cardiology");
+        verify(doctors).findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE);
     }
 }

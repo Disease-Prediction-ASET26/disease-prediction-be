@@ -6,6 +6,7 @@ import com.diseaseprediction.api.model.AssessmentRequest;
 import com.diseaseprediction.api.model.AssessmentResponse;
 import com.diseaseprediction.api.model.AssessmentSummary;
 import com.diseaseprediction.api.model.FollowupRequest;
+import com.diseaseprediction.api.model.ReportSummary;
 import com.diseaseprediction.service.assessment.AssessmentApiService;
 
 import org.springframework.http.ResponseEntity;
@@ -68,5 +69,10 @@ public class AssessmentController implements AssessmentsApi {
     @Override
     public ResponseEntity<AssessmentDetail> getAssessment(UUID assessmentId) {
         return ResponseEntity.ok(assessmentApiService.getAssessment(assessmentId));
+    }
+
+    @Override
+    public ResponseEntity<ReportSummary> sendAssessmentReport(UUID assessmentId) {
+        return ResponseEntity.ok(assessmentApiService.sendAssessmentReport(assessmentId));
     }
 }

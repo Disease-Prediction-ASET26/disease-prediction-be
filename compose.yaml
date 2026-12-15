@@ -6,7 +6,7 @@
 #   docker compose down       # stop (data is kept in the named volumes)
 #   docker compose down -v    # stop AND delete all local data, including Hanko users
 #
-#   Hanko public API: http://localhost:8100   Mailpit (passcode emails): http://localhost:8025
+#   Hanko public API: http://localhost:8100   Mailpit (all local emails): http://localhost:8025
 #
 # For local development only. Production databases and Hanko are not configured here.
 services:
@@ -79,13 +79,15 @@ services:
       mailpit:
         condition: service_started
 
-  # Catches Hanko's passcode emails. Web UI on http://localhost:8025.
+  # Catches Hanko's passcode emails and the backend's emails (invitations). Web UI on
+  # http://localhost:8025. SMTP on localhost:1025 for a backend started with ./mvnw spring-boot:run.
   mailpit:
     image: axllent/mailpit:v1.27
     container_name: disease-prediction-mailpit
     restart: unless-stopped
     ports:
       - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
 
 volumes:
   postgres-data:

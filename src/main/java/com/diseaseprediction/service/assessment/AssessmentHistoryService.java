@@ -1,7 +1,10 @@
 package com.diseaseprediction.service.assessment;
 
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.StoredAssessment;
+import com.diseaseprediction.domain.StoredReport;
+import com.diseaseprediction.domain.enums.ReportStatus;
 import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.repository.PatientRepository;
 import com.diseaseprediction.repository.StoredAssessmentRepository;
@@ -18,9 +21,8 @@ import java.util.UUID;
  * talk to the prediction service outside of it, so no database transaction waits on a remote call.
  * Ownership is checked before these methods run ({@code @OwnedResource}).
  *
- * <p>MDD Iteration 12: when an assessment becomes final, its report is routed to a matching
- * specialist ({@link ReportRoutingService}) inside the same transaction, so the SENT status and the
- * doctor link are saved with the assessment.
+ * <p>Reports start as drafts. Sending a completed report assigns a specialist in a separate
+ * transaction triggered by the patient.
  */
 @Service
 public class AssessmentHistoryService {
@@ -28,20 +30,20 @@ public class AssessmentHistoryService {
     private final StoredAssessmentRepository assessments;
     private final PatientRepository patients;
     private final ReportRoutingService routing;
+    private final AssessmentSnapshots snapshots;
 
     public AssessmentHistoryService(
             StoredAssessmentRepository assessments,
             PatientRepository patients,
-            ReportRoutingService routing) {
+            ReportRoutingService routing,
+            AssessmentSnapshots snapshots) {
         this.assessments = assessments;
         this.patients = patients;
         this.routing = routing;
+        this.snapshots = snapshots;
     }
 
-    /**
-     * Stores a new assessment of the patient with its first result and a draft report. When the
-     * assessment is already final, routes its report to a matching specialist.
-     */
+    /** Stores a new assessment of the patient with its first result and a draft report. */
     @Transactional
     public StoredAssessment create(
             UUID patientId,
@@ -49,8 +51,7 @@ public class AssessmentHistoryService {
             String followUpState,
             int followUpRounds,
             String result,
-            boolean completed,
-            PredictionResult prediction) {
+            boolean completed) {
         StoredAssessment assessment =
                 new StoredAssessment(
                         patients.getReferenceById(patientId),
@@ -59,10 +60,31 @@ public class AssessmentHistoryService {
                         followUpRounds,
                         result,
                         completed);
-        if (completed) {
-            routing.route(assessment, prediction);
-        }
         return assessments.saveAndFlush(assessment);
+    }
+
+    /** Locks the assessment before reading the draft so concurrent sends serialize. */
+    @Transactional
+    public StoredReport sendReport(UUID assessmentId) {
+        StoredAssessment assessment =
+                assessments
+                        .findForReportSend(assessmentId)
+                        .orElseThrow(ApiProblemException::assessmentNotFound);
+        if (!assessment.isCompleted()) {
+            throw ApiProblemException.reportNotShareable();
+        }
+        PredictionResult prediction = snapshots.readResult(assessment.getResult());
+        if (prediction == null || prediction.getHighestUrgency() == Urgency.EMERGENCY) {
+            throw ApiProblemException.reportNotShareable();
+        }
+        StoredReport report = assessment.getReport();
+        if (report.getStatus() == ReportStatus.DRAFT) {
+            routing.route(assessment, prediction);
+            if (report.getStatus() == ReportStatus.DRAFT) {
+                throw ApiProblemException.specialistUnavailable();
+            }
+        }
+        return report;
     }
 
     /**
@@ -101,8 +123,7 @@ public class AssessmentHistoryService {
             long expectedVersion,
             String followUpState,
             String result,
-            boolean completed,
-            PredictionResult prediction) {
+            boolean completed) {
         StoredAssessment assessment = load(assessmentId);
         if (assessment.getVersion() != expectedVersion) {
             throw ApiProblemException.assessmentConflict();
@@ -111,9 +132,6 @@ public class AssessmentHistoryService {
             throw ApiProblemException.assessmentCompleted();
         }
         assessment.recordFollowUp(followUpState, result, completed);
-        if (completed) {
-            routing.route(assessment, prediction);
-        }
         try {
             return assessments.saveAndFlush(assessment);
         } catch (ObjectOptimisticLockingFailureException concurrentAnswer) {

@@ -78,7 +78,10 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          description: A profile already exists (urn:pocket-doc:problem:profile-exists).
+          description: >-
+            A profile already exists (urn:pocket-doc:problem:profile-exists), or the email has a
+            pending invitation, which must be accepted with POST /api/me/invitation instead
+            (urn:pocket-doc:problem:invitation-pending).
           content:
             application/problem+json:
               schema:
@@ -113,6 +116,90 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/IdentityUnavailable'
+  /api/invitations/lookup:
+    post:
+      tags:
+        - Profile
+      summary: What an invitation link is for, before signing in.
+      description: >-
+        MDD Iteration 12c. Public, so the sign-in page can tell an invitee which email to use and
+        whether to create an account. Returns the role, the invited email and the expiry only.
+        The token is sent in the body, never in a URL. Unknown, used, revoked and expired tokens
+        all return invitation-invalid.
+      operationId: lookupInvitation
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationLookupRequest'
+      responses:
+        '200':
+          description: The invitation can still be accepted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationPreview'
+        '400':
+          description: Not a usable invitation (urn:pocket-doc:problem:invitation-invalid).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/me/invitation:
+    post:
+      tags:
+        - Profile
+      summary: Accept an invitation as a doctor or an administrator.
+      description: >-
+        MDD Iteration 12c. Creates the signed-in user's profile from an invitation instead of the
+        patient onboarding. Needs the token from the invitation email and a Hanko session whose
+        verified email matches the invited one. A doctor also gives their licence number and stays
+        unverified until an administrator verifies it.
+      operationId: acceptInvitation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcceptInvitationRequest'
+      responses:
+        '201':
+          description: Profile created with the invited role.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          description: >-
+            Unknown, used, revoked or expired token (urn:pocket-doc:problem:invitation-invalid),
+            missing licence number (urn:pocket-doc:problem:invalid-profile) or no verified email
+            (urn:pocket-doc:problem:email-not-verified).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: >-
+            The verified email is not the invited one
+            (urn:pocket-doc:problem:invitation-email-mismatch).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: >-
+            This account already has a profile (urn:pocket-doc:problem:account-exists) or the
+            licence number is taken (urn:pocket-doc:problem:license-number-taken).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/IdentityUnavailable'
 components:
   securitySchemes:
     bearerAuth:
@@ -134,7 +221,8 @@ components:
         The user may not do this: no profile yet (urn:pocket-doc:problem:profile-required),
         no verified primary email (urn:pocket-doc:problem:email-not-verified),
         no active consent (urn:pocket-doc:problem:consent-required), a quarantined identity
-        (urn:pocket-doc:problem:account-quarantined), or the wrong role
+        (urn:pocket-doc:problem:account-quarantined), a deactivated
+        account (urn:pocket-doc:problem:account-deactivated), or the wrong role
         (urn:pocket-doc:problem:forbidden).
       content:
         application/problem+json:
@@ -155,6 +243,14 @@ components:
         - PATIENT
         - DOCTOR
         - ADMIN
+    AccountStatus:
+      type: string
+      description: >-
+        DEACTIVATED accounts are blocked by an administrator; every request except GET /api/me
+        is refused with urn:pocket-doc:problem:account-deactivated.
+      enum:
+        - ACTIVE
+        - DEACTIVATED
     Profile:
       type: object
       required:
@@ -163,6 +259,7 @@ components:
         - fullName
         - role
         - consentGranted
+        - status
       properties:
         id:
           type: string
@@ -181,6 +278,13 @@ components:
         consentGranted:
           type: boolean
           description: True when the latest consent entry is a grant. Always false for non-patients.
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        doctorVerified:
+          type: boolean
+          description: >-
+            Doctors only: true once an administrator has verified the licence. Only verified
+            doctors receive reports.
     CreateProfileRequest:
       type: object
       required:
@@ -198,6 +302,48 @@ components:
         consentGranted:
           type: boolean
           description: Must be true. Consent is required before any health data is processed.
+    InvitationLookupRequest:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 128
+    InvitationPreview:
+      type: object
+      required:
+        - role
+        - email
+        - expiresAt
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+        email:
+          type: string
+          description: The address to sign in with.
+        expiresAt:
+          type: string
+          format: date-time
+    AcceptInvitationRequest:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: The token from the invitation link.
+        fullName:
+          type: string
+          maxLength: 255
+          description: Optional; replaces the name the administrator entered.
+        licenseNumber:
+          type: string
+          maxLength: 64
+          description: Doctors only, required for them.
     ConsentRequest:
       type: object
       required:

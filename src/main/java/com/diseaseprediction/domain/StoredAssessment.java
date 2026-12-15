@@ -1,6 +1,7 @@
 package com.diseaseprediction.domain;
 
 import com.diseaseprediction.domain.enums.AssessmentStatus;
+import com.diseaseprediction.monitoring.AssessmentFollowUpMonitor;
 import com.diseaseprediction.persistence.EncryptedStringConverter;
 
 import jakarta.persistence.CascadeType;
@@ -114,6 +115,7 @@ public class StoredAssessment {
      * @throws IllegalStateException if the assessment is already completed
      */
     public void recordFollowUp(String followUpState, String result, boolean completed) {
+        var transition = AssessmentFollowUpMonitor.before(status, followUpRounds, completed);
         if (isCompleted()) {
             throw new IllegalStateException("The assessment is already completed.");
         }
@@ -123,6 +125,7 @@ public class StoredAssessment {
         this.status = completed ? AssessmentStatus.COMPLETED : AssessmentStatus.IN_PROGRESS;
         OffsetDateTime now = now();
         this.updatedAt = now.isAfter(updatedAt) ? now : updatedAt.plus(1, ChronoUnit.MICROS);
+        transition.afterReturning(status, followUpRounds);
     }
 
     public boolean isCompleted() {

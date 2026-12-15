@@ -1,6 +1,7 @@
 package com.diseaseprediction.security;
 
 import com.diseaseprediction.TestcontainersConfiguration;
+import com.diseaseprediction.service.mail.EmailSender;
 import com.diseaseprediction.service.prediction.PredictionClient;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +27,9 @@ public abstract class AuthenticatedApiTest {
     @Autowired protected MockMvc mockMvc;
 
     @MockitoBean protected PredictionClient predictionClient;
+
+    /** No SMTP server in tests; invitation tests read the sent messages from this mock. */
+    @MockitoBean protected EmailSender emailSender;
 
     protected final FakeHanko hanko = FakeHanko.get();
 

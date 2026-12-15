@@ -49,8 +49,7 @@ class AssessmentApiServiceTest {
                                 Mockito.any(),
                                 Mockito.anyInt(),
                                 Mockito.any(),
-                                Mockito.anyBoolean(),
-                                Mockito.any()))
+                                Mockito.anyBoolean()))
                 .thenReturn(stored);
         return new AssessmentApiService(
                 client, profiles, history, new AssessmentSnapshots(JsonMapper.builder().build()));

@@ -74,7 +74,7 @@ class AssessmentControllerTest {
             when(stored.getId()).thenReturn(UUID.randomUUID());
             AssessmentHistoryService history =
                     org.mockito.Mockito.mock(AssessmentHistoryService.class);
-            when(history.create(any(), any(), any(), anyInt(), any(), anyBoolean(), any()))
+            when(history.create(any(), any(), any(), anyInt(), any(), anyBoolean()))
                     .thenReturn(stored);
             return history;
         }

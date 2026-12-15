@@ -41,13 +41,13 @@ public class HttpPredictionClient implements PredictionClient {
 
     @Autowired
     public HttpPredictionClient(
+            RestClient.Builder builder,
             @Value("${app.prediction.base-url:http://localhost:8000}") String baseUrl,
             @Value("${app.prediction.top-k:5}") int topK) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(2));
         requestFactory.setReadTimeout(Duration.ofSeconds(90));
-        this.restClient =
-                RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.topK = topK;
     }
 

@@ -45,7 +45,8 @@ paths:
         '403':
           description: >-
             Not a verified doctor (urn:pocket-doc:problem:forbidden or
-            urn:pocket-doc:problem:doctor-not-verified).
+            urn:pocket-doc:problem:doctor-not-verified), or a deactivated account
+            (urn:pocket-doc:problem:account-deactivated).
 
   /api/doctor/reports/{reportId}:
     get:
