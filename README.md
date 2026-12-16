@@ -168,6 +168,9 @@ stage failures; 5xx and unclassified exceptions are. The AI call has its own
 client span with its safe route and upstream status, while the HTTP request
 metric remains the per-endpoint latency view. No patient or clinical values are
 stage attributes or metric labels.
+HTTP server metrics use the same reviewed route templates for their `uri` label,
+including requests that security rejects before MVC mapping. Unapproved paths use
+`UNKNOWN` and never add request path values to metric labels.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
