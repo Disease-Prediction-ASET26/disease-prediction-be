@@ -403,7 +403,15 @@ final class SafeSpanExporter implements SpanExporter {
 
         @Override
         public StatusData getStatus() {
-            return StatusData.create(source.getStatus().getStatusCode(), "");
+            StatusCode status = source.getStatus().getStatusCode();
+            Long httpStatus = safeStatus();
+            if (status != StatusCode.ERROR
+                    && source.getKind() == SpanKind.SERVER
+                    && httpStatus != null
+                    && httpStatus >= 500) {
+                status = StatusCode.ERROR;
+            }
+            return StatusData.create(status, "");
         }
 
         @Override

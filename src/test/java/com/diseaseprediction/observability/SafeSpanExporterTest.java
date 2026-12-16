@@ -582,11 +582,31 @@ class SafeSpanExporterTest {
         serverError.setStatus(StatusCode.ERROR);
         serverError.end();
 
+        Span serverResponseFailure =
+                provider.get("test")
+                        .spanBuilder("server response failure")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        serverResponseFailure.setAttribute("status", "502");
+        serverResponseFailure.setStatus(StatusCode.UNSET);
+        serverResponseFailure.end();
+
         assertNull(
                 destination.spans.get(0).getAttributes().get(AttributeKey.stringKey("error.type")));
         assertEquals(
                 "503",
                 destination.spans.get(1).getAttributes().get(AttributeKey.stringKey("error.type")));
+        assertEquals(StatusCode.ERROR, destination.spans.get(2).getStatus().getStatusCode());
+        assertEquals(
+                502L,
+                destination
+                        .spans
+                        .get(2)
+                        .getAttributes()
+                        .get(AttributeKey.longKey("http.response.status_code")));
+        assertEquals(
+                "502",
+                destination.spans.get(2).getAttributes().get(AttributeKey.stringKey("error.type")));
         provider.close();
     }
 

@@ -2,6 +2,7 @@ package com.diseaseprediction.observability;
 
 import com.diseaseprediction.security.TraceActorInterceptor;
 
+import io.micrometer.tracing.handler.TracingObservationHandler;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
@@ -83,8 +84,8 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
         RequestCompletion completion =
                 new RequestCompletion(request, response, System.nanoTime(), requestSpan);
         Scope spanScope =
-                requestSpan.owned() && requestSpan.span().getSpanContext().isValid()
-                        ? requestSpan.span().makeCurrent()
+                requestSpan.owned() && requestSpan.openTelemetrySpan().getSpanContext().isValid()
+                        ? requestSpan.openTelemetrySpan().makeCurrent()
                         : null;
         try {
             filterChain.doFilter(request, response);
@@ -111,8 +112,13 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
         Optional<ServerRequestObservationContext> observation =
                 ServerHttpObservationFilter.findObservationContext(request);
         if (observation.isPresent()) {
-            // The outer Spring observation owns this request span and its lifecycle.
-            return new RequestSpan(Span.current(), false);
+            TracingObservationHandler.TracingContext tracingContext =
+                    observation.get().get(TracingObservationHandler.TracingContext.class);
+            if (tracingContext != null && tracingContext.getSpan() != null) {
+                // Use the span attached to this request observation. The current span may be a
+                // nested operation span and is not a reliable way to identify the SERVER span.
+                return RequestSpan.observation(tracingContext.getSpan());
+            }
         }
 
         Context parent =
@@ -127,10 +133,19 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                         .setSpanKind(SpanKind.SERVER)
                         .setParent(parent)
                         .startSpan();
-        return new RequestSpan(span, true);
+        return RequestSpan.openTelemetry(span, true);
     }
 
-    private record RequestSpan(Span span, boolean owned) {}
+    private record RequestSpan(
+            Span openTelemetrySpan, io.micrometer.tracing.Span observationSpan, boolean owned) {
+        private static RequestSpan observation(io.micrometer.tracing.Span span) {
+            return new RequestSpan(null, span, false);
+        }
+
+        private static RequestSpan openTelemetry(Span span, boolean owned) {
+            return new RequestSpan(span, null, owned);
+        }
+    }
 
     private static final class RequestCompletion {
         private final HttpServletRequest request;
@@ -241,7 +256,28 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 int status,
                 String actor,
                 Throwable failure) {
-            Span span = requestSpan.span();
+            boolean knownMethod = SafeHttpRoutes.METHODS.contains(method);
+            boolean knownRoute = SafeHttpRoutes.SERVER_ROUTES.contains(route);
+            String spanName =
+                    knownRoute
+                            ? (knownMethod ? method + " " + route : route)
+                            : (knownMethod ? method + " request" : "operation");
+
+            if (requestSpan.observationSpan() != null) {
+                annotateObservationSpan(
+                        requestSpan.observationSpan(),
+                        method,
+                        route,
+                        status,
+                        actor,
+                        failure,
+                        spanName,
+                        knownMethod,
+                        knownRoute);
+                return;
+            }
+
+            Span span = requestSpan.openTelemetrySpan();
             if (!span.getSpanContext().isValid() || !span.isRecording()) {
                 if (requestSpan.owned()) {
                     span.end();
@@ -249,8 +285,6 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 return;
             }
 
-            boolean knownMethod = SafeHttpRoutes.METHODS.contains(method);
-            boolean knownRoute = SafeHttpRoutes.SERVER_ROUTES.contains(route);
             if (knownMethod) {
                 span.setAttribute("http.request.method", method);
             }
@@ -262,10 +296,6 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 span.setAttribute("enduser.pseudo.id", actor);
             }
 
-            String spanName =
-                    knownRoute
-                            ? (knownMethod ? method + " " + route : route)
-                            : (knownMethod ? method + " request" : "operation");
             span.updateName(spanName);
             if (status >= 500) {
                 span.setStatus(StatusCode.ERROR);
@@ -277,6 +307,35 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             }
             if (requestSpan.owned()) {
                 span.end();
+            }
+        }
+
+        private static void annotateObservationSpan(
+                io.micrometer.tracing.Span span,
+                String method,
+                String route,
+                int status,
+                String actor,
+                Throwable failure,
+                String spanName,
+                boolean knownMethod,
+                boolean knownRoute) {
+            if (span.isNoop()) {
+                return;
+            }
+            if (knownMethod) {
+                span.tag("method", method);
+            }
+            if (knownRoute) {
+                span.tag("uri", route);
+            }
+            span.tag("status", status);
+            if (actor != null) {
+                span.tag("enduser.pseudo.id", actor);
+            }
+            span.name(spanName);
+            if (failure != null) {
+                span.error(failure);
             }
         }
 

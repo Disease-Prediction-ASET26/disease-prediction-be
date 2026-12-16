@@ -126,13 +126,16 @@ templates. Known prediction and identity
 client calls use fixed operation names. Prediction client spans include the
 HTTP method when present, for example `POST /predict` and
 `POST /predict/followup`. Server span names include the method when available
-and one of the reviewed `/api/...` route templates. The request completion
-filter annotates Spring's active server observation when present. If no server
-observation exists, it creates one sampled `SERVER` span using only the W3C
-parent context and ends it after the response, including async completion.
-Both paths stamp validated method, route template, response status, and actor
-pseudonym. When method metadata is absent, an exact reviewed route or path
-template is used alone. URLs, query
+and one of the reviewed `/api/...` route templates. A server-request-only
+tracing handler owns Spring's servlet observation span and extracts its W3C
+parent. The request completion filter annotates that span through the request
+observation context, so it does not depend on whichever nested span is current.
+Spring's HTTP metrics and the existing client and internal tracing handlers
+remain enabled. If no server observation exists, the filter creates one sampled
+`SERVER` span using only the W3C parent context and ends it after the response,
+including async completion. Both paths stamp validated method, route template,
+response status, and actor pseudonym. When method metadata is absent, an exact
+reviewed route or path template is used alone. URLs, query
 strings, SQL, exception messages, stacks, trace state, and unknown attributes
 are removed. Error spans may retain the exception's simple class name as
 `exception.type` and the first application class and line as
