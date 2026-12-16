@@ -368,6 +368,24 @@ class TracePropagationIntegrationTest {
     }
 
     @Test
+    void anonymousRequestDoesNotEmitAnEmptyActorCorrelation(CapturedOutput output)
+            throws Exception {
+        FakeHanko.get().reset();
+
+        HttpRequest request =
+                HttpRequest.newBuilder(
+                                URI.create("http://127.0.0.1:" + applicationPort + "/api/me"))
+                        .GET()
+                        .build();
+        HttpResponse<Void> response =
+                HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+
+        assertTrue(response.statusCode() >= 400 && response.statusCode() < 500);
+        assertTrue(output.getAll().contains("route=/api/me"));
+        assertFalse(output.getAll().contains("actor_id="));
+    }
+
+    @Test
     void clientTelemetryIsStrictAuthenticatedAndExportsItsSuccessfulStatus(CapturedOutput output)
             throws Exception {
         synchronized (EXPORTS) {

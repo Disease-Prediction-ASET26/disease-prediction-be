@@ -151,17 +151,18 @@ HMAC-SHA256 pseudonym, using a domain-separated key derived from
 logged. The pseudonym is not added to metrics and changes if
 `DATA_ENCRYPTION_KEY` changes. Keep request bodies and personal data out of
 logs and any new instrumentation.
-The console log correlation pattern renders trace and span IDs plus the actor
-pseudonym, so Grafana can link sampled request logs to a trace and correlate
-requests from the same account. Unsampled traces may not be retained.
+The console log correlation pattern renders trace and span IDs so Grafana can
+link sampled request logs to a trace. It includes a validated `actor_id` only
+for authenticated requests, using a keyed pseudonym; anonymous requests do not
+emit an empty or redacted actor field. Unsampled traces may not be retained.
 Each completed HTTP request logs only its allowlisted method and route template,
 numeric response status, and elapsed milliseconds. If Spring Security rejects
 a request before MVC selects a handler, the filter matches its path only against
 the same finite route templates and never logs path values. Unknown methods or
-routes are logged as `unknown`. A validated actor pseudonym appears in the log
-correlation fields after authentication. Expected 4xx responses log at INFO;
-5xx responses log at ERROR. A 5xx with a captured exception adds its bounded
-exception class and first application class and line with the fixed category
+routes are logged as `unknown`. A validated actor pseudonym appears as
+`actor_id` in the correlation prefix after authentication. Expected 4xx
+responses log at INFO; 5xx responses log at ERROR. A 5xx with a captured
+exception adds its bounded exception class and first application class and line with the fixed category
 `request_exception`; a 5xx without one uses `handled_server_error`. These logs
 never include exception messages, stacks, filesystem paths, request URLs, query
 strings, headers, or bodies. Successful report and follow-up lifecycle checks

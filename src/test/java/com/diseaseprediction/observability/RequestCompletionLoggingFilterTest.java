@@ -179,6 +179,7 @@ class RequestCompletionLoggingFilterTest {
                                                         + "status=503 duration_ms=\\d+ "
                                                         + "error_category=handled_server_error")
                                         .doesNotContain(SECRET)
+                                        .doesNotContain("actor_id=")
                                         .doesNotContain("error_type=")
                                         .doesNotContain("error_location=");
                                 assertThat(event.getThrowableProxy()).isNull();
@@ -241,6 +242,7 @@ class RequestCompletionLoggingFilterTest {
                                         .matches(
                                                 "Request completed method=GET route=/api/assessments/\\{assessmentId} status=401 duration_ms=\\d+")
                                         .doesNotContain(SUBJECT)
+                                        .doesNotContain("actor_id=")
                                         .doesNotContain("private@example.invalid");
                             });
         } finally {
