@@ -126,8 +126,11 @@ templates. Known prediction and identity
 client calls use fixed operation names. Prediction client spans include the
 HTTP method when present, for example `POST /predict` and
 `POST /predict/followup`. Server span names include the method when available
-and one of the reviewed `/api/...` route templates. When method metadata is
-absent, an exact reviewed route or path template is used alone. URLs, query
+and one of the reviewed `/api/...` route templates. The request completion
+filter also stamps the active span with the validated method, route template,
+response status, and actor pseudonym so these fields remain available when
+framework observation tags are missing. When method metadata is absent, an
+exact reviewed route or path template is used alone. URLs, query
 strings, SQL, exception messages, stacks, trace state, and unknown attributes
 are removed. Error spans may retain the exception's simple class name as
 `exception.type` and the first application class and line as

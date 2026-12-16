@@ -2,6 +2,9 @@ package com.diseaseprediction.observability;
 
 import com.diseaseprediction.security.TraceActorInterceptor;
 
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.StatusCode;
+
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.FilterChain;
@@ -115,6 +118,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             long durationMillis = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
             String actor =
                     safeActor(request.getAttribute(TraceActorInterceptor.REQUEST_ACTOR_ATTRIBUTE));
+            annotateCurrentSpan(method, route, status, actor);
 
             Map<String, String> originalMdc = MDC.getCopyOfContextMap();
             try {
@@ -147,6 +151,38 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 } else {
                     MDC.setContextMap(originalMdc);
                 }
+            }
+        }
+
+        private static void annotateCurrentSpan(
+                String method, String route, int status, String actor) {
+            Span span = Span.current();
+            if (!span.getSpanContext().isValid() || !span.isRecording()) {
+                return;
+            }
+
+            boolean knownMethod = SafeHttpRoutes.METHODS.contains(method);
+            boolean knownRoute = SafeHttpRoutes.SERVER_ROUTES.contains(route);
+            if (knownMethod) {
+                span.setAttribute("http.request.method", method);
+            }
+            if (knownRoute) {
+                span.setAttribute("http.route", route);
+            }
+            span.setAttribute("http.response.status_code", (long) status);
+            if (actor != null) {
+                span.setAttribute("enduser.pseudo.id", actor);
+            }
+
+            String spanName =
+                    knownRoute
+                            ? (knownMethod ? method + " " + route : route)
+                            : (knownMethod ? method + " request" : "operation");
+            span.updateName(spanName);
+            if (status >= 500) {
+                span.setStatus(StatusCode.ERROR);
+            } else if (status >= 400) {
+                span.setStatus(StatusCode.UNSET);
             }
         }
 
