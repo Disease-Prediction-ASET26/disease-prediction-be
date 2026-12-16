@@ -367,6 +367,164 @@ class TracePropagationIntegrationTest {
         assertFalse(output.getAll().contains(token));
     }
 
+    @Test
+    void clientTelemetryIsStrictAuthenticatedAndExportsItsSuccessfulStatus(CapturedOutput output)
+            throws Exception {
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        FakeHanko.get().reset();
+        String subject = "e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8";
+        String email = "private-canary@example.test";
+        String token = TestTokens.token().subject(subject).email(email, true).build();
+        String route = "/api/telemetry/client-errors";
+
+        HttpResponse<Void> unauthenticatedProfile =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + "/api/me"))
+                                        .GET()
+                                        .build(),
+                                HttpResponse.BodyHandlers.discarding());
+        assertEquals(401, unauthenticatedProfile.statusCode());
+        var unauthorizedProfileTimer =
+                meterRegistry
+                        .find("http.server.requests")
+                        .tags("method", "GET", "uri", "/api/me", "status", "401")
+                        .timer();
+        assertNotNull(
+                unauthorizedProfileTimer,
+                "the unauthenticated profile route metric must keep its reviewed route");
+        assertTrue(unauthorizedProfileTimer.count() > 0);
+
+        HttpResponse<String> unauthenticated =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, unauthenticated.statusCode());
+
+        HttpResponse<String> extraField =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"react_uncaught\","
+                                                                + "\"error_type\":\"TypeError\","
+                                                                + "\"route_group\":\"PATIENT\","
+                                                                + "\"diagnostic\":\""
+                                                                + CANARY
+                                                                + "\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, extraField.statusCode());
+        assertTrue(extraField.body().isEmpty());
+        assertFalse(output.getAll().contains(CANARY));
+
+        HttpResponse<String> unknownEnum =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"unknown_kind\","
+                                                                + "\"error_type\":\"TypeError\","
+                                                                + "\"route_group\":\"PATIENT\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, unknownEnum.statusCode());
+        assertTrue(unknownEnum.body().isEmpty());
+
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        HttpResponse<String> accepted =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"react_uncaught\","
+                                                                + "\"error_type\":\"TypeError\","
+                                                                + "\"route_group\":\"PATIENT\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, accepted.statusCode());
+        assertTrue(accepted.body().isEmpty());
+        var clientErrorCounter =
+                meterRegistry
+                        .find("disease_prediction_client_errors")
+                        .tags("kind", "react_uncaught", "route_group", "PATIENT")
+                        .counter();
+        assertNotNull(clientErrorCounter);
+        assertEquals(1.0, clientErrorCounter.count());
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+
+        synchronized (EXPORTS) {
+            var span = findSpan(EXPORTS, "POST " + route);
+            assertEquals(204L, longAttribute(span, "http.response.status_code"));
+            assertEquals(route, stringAttribute(span, "http.route"));
+            String pseudonym = stringAttribute(span, "enduser.pseudo.id");
+            assertTrue(pseudonym.matches("usr_[0-9a-f]{32}"));
+            assertEquals(
+                    Set.of(
+                            "http.request.method",
+                            "http.route",
+                            "http.response.status_code",
+                            "enduser.pseudo.id"),
+                    span.getAttributesList().stream()
+                            .map(KeyValue::getKey)
+                            .collect(java.util.stream.Collectors.toSet()));
+            for (byte[] bytes : EXPORTS) {
+                String exported = new String(bytes, StandardCharsets.ISO_8859_1);
+                assertFalse(exported.contains(CANARY));
+                assertFalse(exported.contains(subject));
+                assertFalse(exported.contains(email));
+                assertFalse(exported.contains(token));
+            }
+            assertTrue(
+                    output.getAll()
+                            .contains(
+                                    "Client error observed kind=react_uncaught error_type=TypeError "
+                                            + "route_group=PATIENT actor_id="
+                                            + pseudonym));
+        }
+        assertFalse(output.getAll().contains(CANARY));
+        assertFalse(output.getAll().contains(subject));
+        assertFalse(output.getAll().contains(email));
+        assertFalse(output.getAll().contains(token));
+    }
+
     /** Exercises the prediction client directly, not authentication or assessment persistence. */
     @Test
     void predictionContinuesWhenCollectorIsUnavailableOrStalledAndExportRecovers(

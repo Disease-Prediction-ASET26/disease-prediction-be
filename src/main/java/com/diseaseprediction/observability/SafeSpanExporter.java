@@ -68,6 +68,8 @@ final class SafeSpanExporter implements SpanExporter {
                 AttributeKey.stringKey("http.status_code");
         private static final AttributeKey<String> MICROMETER_STATUS =
                 AttributeKey.stringKey("status");
+        private static final AttributeKey<Long> MICROMETER_NUMERIC_STATUS =
+                AttributeKey.longKey("status");
         private static final AttributeKey<Long> RESPONSE_STATUS =
                 AttributeKey.longKey("http.response.status_code");
         private static final AttributeKey<String> ROUTE = AttributeKey.stringKey("http.route");
@@ -253,6 +255,10 @@ final class SafeSpanExporter implements SpanExporter {
                 if (value != null && value.matches("[1-5][0-9][0-9]")) {
                     return Long.valueOf(value);
                 }
+            }
+            Long micrometerStatus = attributes.get(MICROMETER_NUMERIC_STATUS);
+            if (isValidStatus(micrometerStatus)) {
+                return micrometerStatus;
             }
             return null;
         }

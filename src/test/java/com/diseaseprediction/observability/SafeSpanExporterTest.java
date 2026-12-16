@@ -325,6 +325,39 @@ class SafeSpanExporterTest {
     }
 
     @Test
+    void mapsNumericMicrometerStatusToCanonicalSafeAttribute() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("operation")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("method", "GET");
+        original.setAttribute("uri", "/api/me");
+        original.setAttribute(AttributeKey.longKey("status"), 200L);
+        original.setAttribute("request.body", "private-canary");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("GET /api/me", span.getName());
+        assertEquals(
+                200L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertEquals(
+                Set.of("http.request.method", "http.route", "http.response.status_code"),
+                span.getAttributes().asMap().keySet().stream()
+                        .map(AttributeKey::getKey)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
     void rejectsUnreviewedMicrometerRouteAndMalformedMethodOrStatus() {
         CapturingExporter destination = new CapturingExporter();
         SdkTracerProvider provider =

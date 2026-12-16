@@ -226,12 +226,27 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                     MDC.put(TraceActorInterceptor.ATTRIBUTE, actor);
                 }
                 if (status >= 500) {
-                    LOG.error(
-                            "Request completed method={} route={} status={} duration_ms={}",
-                            method,
-                            route,
-                            status,
-                            durationMillis);
+                    if (failure == null) {
+                        LOG.error(
+                                "Request completed method={} route={} status={} duration_ms={} "
+                                        + "error_category=handled_server_error",
+                                method,
+                                route,
+                                status,
+                                durationMillis);
+                    } else {
+                        Throwable diagnostic = rootCause(failure);
+                        LOG.error(
+                                "Request completed method={} route={} status={} duration_ms={} "
+                                        + "error_category=request_exception error_type={} "
+                                        + "error_location={}",
+                                method,
+                                route,
+                                status,
+                                durationMillis,
+                                SafeExceptionDetails.type(diagnostic),
+                                SafeExceptionDetails.location(diagnostic));
+                    }
                 } else {
                     LOG.info(
                             "Request completed method={} route={} status={} duration_ms={}",

@@ -129,9 +129,11 @@ class RequestCompletionLoggingFilterTest {
                                             (servletRequest, servletResponse) -> {
                                                 ((HttpServletResponse) servletResponse)
                                                         .setStatus(503);
-                                                throw new IOException("exception-" + SECRET);
+                                                throw new jakarta.servlet.ServletException(
+                                                        "wrapper-" + SECRET,
+                                                        new IOException("exception-" + SECRET));
                                             }))
-                    .hasMessage("exception-" + SECRET);
+                    .hasMessage("wrapper-" + SECRET);
 
             assertThat(events.records)
                     .singleElement()
@@ -140,8 +142,45 @@ class RequestCompletionLoggingFilterTest {
                                 assertThat(event.getLevel()).isEqualTo(Level.ERROR);
                                 assertThat(event.getFormattedMessage())
                                         .matches(
-                                                "Request completed method=POST route=/api/assessments status=503 duration_ms=\\d+")
+                                                "Request completed method=POST route=/api/assessments "
+                                                        + "status=503 duration_ms=\\d+ "
+                                                        + "error_category=request_exception "
+                                                        + "error_type=java\\.io\\.IOException "
+                                                        + "error_location=com\\.diseaseprediction\\.observability\\."
+                                                        + "RequestCompletionLoggingFilterTest:[1-9][0-9]{0,5}")
                                         .doesNotContain(SECRET);
+                                assertThat(event.getThrowableProxy()).isNull();
+                            });
+        } finally {
+            detach(logger, events);
+        }
+    }
+
+    @Test
+    void logsHandledServerResponseCategoryWhenNoThrowableWasCaptured() throws Exception {
+        Logger logger = logger();
+        Events events = attach(logger);
+        MockHttpServletRequest request = request("GET", "/api/assessments?token=" + SECRET);
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/assessments");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(503);
+
+        try {
+            filter.doFilter(request, response, (servletRequest, servletResponse) -> {});
+
+            assertThat(events.records)
+                    .singleElement()
+                    .satisfies(
+                            event -> {
+                                assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+                                assertThat(event.getFormattedMessage())
+                                        .matches(
+                                                "Request completed method=GET route=/api/assessments "
+                                                        + "status=503 duration_ms=\\d+ "
+                                                        + "error_category=handled_server_error")
+                                        .doesNotContain(SECRET)
+                                        .doesNotContain("error_type=")
+                                        .doesNotContain("error_location=");
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
         } finally {

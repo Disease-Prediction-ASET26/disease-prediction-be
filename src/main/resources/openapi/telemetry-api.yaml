@@ -1,0 +1,79 @@
+openapi: 3.0.3
+info:
+  title: Disease Prediction Client Telemetry API
+  description: >-
+    Accepts a bounded browser error classification for authenticated application sessions.
+    The request must not contain messages, stack traces, URLs, or other free text.
+  version: 1.0.0
+servers:
+  - url: /
+    description: Disease Prediction backend
+tags:
+  - name: Client telemetry
+    description: Bounded client-side error reports.
+security:
+  - bearerAuth: []
+paths:
+  /api/telemetry/client-errors:
+    post:
+      tags:
+        - Client telemetry
+      summary: Report a bounded client error classification.
+      operationId: reportClientError
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientErrorTelemetryRequest'
+      responses:
+        '204':
+          description: The safe client error classification was accepted.
+        '400':
+          description: The request shape or one of its enum values is invalid.
+        '401':
+          description: A valid authenticated bearer session is required.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ClientErrorTelemetryRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - error_type
+        - route_group
+      properties:
+        kind:
+          type: string
+          enum:
+            - react_uncaught
+            - react_caught
+            - react_recoverable
+            - browser_error
+            - unhandled_rejection
+        error_type:
+          type: string
+          enum:
+            - Error
+            - TypeError
+            - RangeError
+            - ReferenceError
+            - SyntaxError
+            - URIError
+            - EvalError
+            - AggregateError
+            - DOMException
+            - UNKNOWN
+        route_group:
+          type: string
+          enum:
+            - PUBLIC
+            - PATIENT
+            - DOCTOR
+            - ADMIN
+            - UNKNOWN

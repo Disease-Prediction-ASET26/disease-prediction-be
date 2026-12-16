@@ -30,7 +30,7 @@ public final class AssessmentFollowUpMonitor {
                 return;
             }
             if (actual == expected && actualRounds == expectedRounds) {
-                log.info(
+                log.debug(
                         "MOP assessment.followup validated: from={} to={} rounds={}",
                         from,
                         actual,
