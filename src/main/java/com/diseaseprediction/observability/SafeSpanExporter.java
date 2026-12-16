@@ -97,6 +97,23 @@ final class SafeSpanExporter implements SpanExporter {
         private static final AttributeKey<String> HTTP_URL = AttributeKey.stringKey("http.url");
 
         @Override
+        public String toString() {
+            // A record's generated toString would include the raw source span,
+            // including request URLs and attributes removed by this exporter.
+            return "SafeSpan[traceId="
+                    + getTraceId()
+                    + ", spanId="
+                    + getSpanId()
+                    + ", name="
+                    + getName()
+                    + ", kind="
+                    + getKind()
+                    + ", attributes="
+                    + getAttributes()
+                    + "]";
+        }
+
+        @Override
         public String getName() {
             String method = safeMethod();
             String route = safeRoute();
@@ -178,6 +195,29 @@ final class SafeSpanExporter implements SpanExporter {
                 String route = attributes.get(key);
                 if (isAllowedRoute(route)) {
                     return route;
+                }
+            }
+            // Some Spring/Micrometer versions attach request attributes to an
+            // INTERNAL span instead of a SERVER span. A raw path is useful
+            // only when the same span also carries a reviewed HTTP method;
+            // canonicalServerRoute then reduces it to a fixed route template.
+            if (source.getKind() == SpanKind.SERVER
+                    || (source.getKind() == SpanKind.INTERNAL && safeMethod() != null)) {
+                for (AttributeKey<String> key :
+                        List.of(URL_PATH, HTTP_TARGET, URL_FULL, HTTP_URL)) {
+                    String requestUri = attributes.get(key);
+                    if (requestUri == null) {
+                        continue;
+                    }
+                    try {
+                        String path = URI.create(requestUri).getRawPath();
+                        String route = SafeHttpRoutes.canonicalServerRoute(path);
+                        if (route != null) {
+                            return route;
+                        }
+                    } catch (IllegalArgumentException ignored) {
+                        // Malformed or unsafe URL data is not exported as a route.
+                    }
                 }
             }
             return null;

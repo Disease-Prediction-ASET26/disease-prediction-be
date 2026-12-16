@@ -18,6 +18,7 @@ import com.diseaseprediction.api.model.SymptomEntry;
 import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.Patient;
 import com.diseaseprediction.domain.StoredAssessment;
+import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.exception.InvalidAssessmentRequestException;
 import com.diseaseprediction.service.prediction.PredictionClient;
 import com.diseaseprediction.service.profile.ProfileService;
@@ -168,6 +169,39 @@ class AssessmentApiServiceTest {
                         .tag("stage", "persistence.create")
                         .counter()
                         .count());
+        assertEquals(
+                0,
+                registry.get("disease_prediction_backend_stage_failures")
+                        .tag("stage", "profile.lookup")
+                        .counter()
+                        .count());
+    }
+
+    @Test
+    void doesNotCountExpectedClientProblemsAsStageFailures() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        ProfileService profiles = Mockito.mock(ProfileService.class);
+        Mockito.when(profiles.requireConsentingPatient())
+                .thenThrow(ApiProblemException.profileNotFound());
+        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        beanFactory.addBean("meterRegistry", registry);
+        AssessmentApiService service =
+                new AssessmentApiService(
+                        clientReturning(new PredictionResult()),
+                        profiles,
+                        Mockito.mock(AssessmentHistoryService.class),
+                        new AssessmentSnapshots(JsonMapper.builder().build()),
+                        beanFactory.getBeanProvider(Tracer.class),
+                        beanFactory.getBeanProvider(MeterRegistry.class));
+
+        assertThrows(
+                ApiProblemException.class,
+                () ->
+                        service.runAssessment(
+                                new AssessmentRequest()
+                                        .freeText("cough")
+                                        .symptomEntries(List.of())));
+
         assertEquals(
                 0,
                 registry.get("disease_prediction_backend_stage_failures")

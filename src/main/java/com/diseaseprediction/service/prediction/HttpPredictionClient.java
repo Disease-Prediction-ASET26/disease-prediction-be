@@ -22,6 +22,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Duration;
@@ -116,12 +117,25 @@ public class HttpPredictionClient implements PredictionClient {
             try {
                 return performPredictionRequest(path, body);
             } catch (RuntimeException exception) {
+                Integer upstreamStatus = upstreamStatus(exception);
+                if (upstreamStatus != null) {
+                    span.tag("http.status_code", Integer.toString(upstreamStatus));
+                }
                 span.error(exception);
                 throw exception;
             }
         } finally {
             span.end();
         }
+    }
+
+    private static Integer upstreamStatus(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof RestClientResponseException response) {
+                return response.getStatusCode().value();
+            }
+        }
+        return null;
     }
 
     private AiPredictionResponse performPredictionRequest(String path, Object body) {
