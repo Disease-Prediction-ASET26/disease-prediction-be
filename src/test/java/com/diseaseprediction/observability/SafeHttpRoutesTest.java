@@ -39,6 +39,8 @@ class SafeHttpRoutesTest {
                             .collect(Collectors.toCollection(TreeSet::new));
         }
 
+        paths = new TreeSet<>(paths);
+        paths.add(SafeHttpRoutes.UNMATCHED_ROUTE);
         assertEquals(paths, SafeHttpRoutes.SERVER_ROUTES);
     }
 }

@@ -382,7 +382,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 return value;
             }
             String canonicalRoute = SafeHttpRoutes.canonicalServerRoute(requestUri);
-            return canonicalRoute == null ? "unknown" : canonicalRoute;
+            return canonicalRoute == null ? SafeHttpRoutes.UNMATCHED_ROUTE : canonicalRoute;
         }
 
         private static int safeStatus(int status) {

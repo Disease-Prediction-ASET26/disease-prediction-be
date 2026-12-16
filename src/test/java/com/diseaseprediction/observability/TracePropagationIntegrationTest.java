@@ -247,10 +247,11 @@ class TracePropagationIntegrationTest {
         assertEquals(500, response.statusCode());
         assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
         synchronized (EXPORTS) {
-            var span = findSpan(EXPORTS, "GET request");
+            var span = findSpan(EXPORTS, "GET /unmatched");
             assertEquals(
                     Set.of(
                             "http.request.method",
+                            "http.route",
                             "http.response.status_code",
                             "enduser.pseudo.id",
                             "error.type",
@@ -260,6 +261,7 @@ class TracePropagationIntegrationTest {
                             .map(KeyValue::getKey)
                             .collect(java.util.stream.Collectors.toSet()));
             assertEquals("GET", stringAttribute(span, "http.request.method"));
+            assertEquals("/unmatched", stringAttribute(span, "http.route"));
             assertEquals(500L, longAttribute(span, "http.response.status_code"));
             assertEquals("500", stringAttribute(span, "error.type"));
             assertEquals("SyntheticFailure", stringAttribute(span, "exception.type"));

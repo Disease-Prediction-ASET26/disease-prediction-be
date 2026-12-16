@@ -33,7 +33,7 @@ class SafeServerRouteObservationFilterTest {
     }
 
     @Test
-    void clearsUnapprovedRoutePatternsInsteadOfExportingRequestSegments() {
+    void mapsUnapprovedRoutesToFixedTemplateInsteadOfExportingRequestSegments() {
         MockHttpServletRequest request =
                 new MockHttpServletRequest("GET", "/private-canary/person@example.invalid");
         ServerRequestObservationContext context = context(request);
@@ -41,12 +41,12 @@ class SafeServerRouteObservationFilterTest {
 
         filter.map(context);
 
-        assertThat(context.getPathPattern()).isNull();
+        assertThat(context.getPathPattern()).isEqualTo(SafeHttpRoutes.UNMATCHED_ROUTE);
         assertThat(context.getLowCardinalityKeyValues().stream())
                 .anySatisfy(
                         value -> {
                             assertThat(value.getKey()).isEqualTo("uri");
-                            assertThat(value.getValue()).isEqualTo("UNKNOWN");
+                            assertThat(value.getValue()).isEqualTo(SafeHttpRoutes.UNMATCHED_ROUTE);
                         });
     }
 
