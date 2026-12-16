@@ -143,6 +143,9 @@ are removed. Error spans may retain the exception's simple class name as
 exception event, then removes all events before export. It never exports the
 exception message, full stack, source file path, or method text. Unknown routes
 keep a generic span name.
+Sampled requests return the validated trace ID from that server span in the
+`X-Trace-Id` response header. The header is omitted for unsampled or invalid
+contexts; the backend does not echo a caller-supplied trace ID directly.
 After Hanko session validation and the account-status check, authenticated
 requests with a canonical UUID subject may include `enduser.pseudo.id` on the
 server span and in request-scoped log correlation. It is `usr_` plus a 128-bit
