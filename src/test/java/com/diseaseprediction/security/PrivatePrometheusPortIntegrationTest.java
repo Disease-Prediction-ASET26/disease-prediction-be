@@ -42,6 +42,7 @@ class PrivatePrometheusPortIntegrationTest {
         HttpResponse<String> mappedResponse =
                 postJson(client, applicationPort, "/api/invitations/lookup", "{}");
         assertEquals(400, mappedResponse.statusCode());
+        assertEquals(401, get(client, applicationPort, "/api/me").statusCode());
         assertEquals(
                 401,
                 get(client, applicationPort, "/private-canary?query=private-canary").statusCode());
@@ -61,6 +62,30 @@ class PrivatePrometheusPortIntegrationTest {
                                                 && line.contains(
                                                         "uri=\"/api/invitations/lookup\"")),
                 "the mapped MVC request should have safe route labels in Prometheus; body="
+                        + privateResponse.body());
+        assertTrue(
+                privateResponse
+                        .body()
+                        .lines()
+                        .filter(line -> line.startsWith("http_server_requests_seconds_"))
+                        .anyMatch(
+                                line ->
+                                        line.contains("method=\"GET\"")
+                                                && line.contains("status=\"401\"")
+                                                && line.contains("uri=\"/api/me\"")),
+                "the route rejected before MVC mapping should retain its reviewed route; body="
+                        + privateResponse.body());
+        assertTrue(
+                privateResponse
+                        .body()
+                        .lines()
+                        .filter(line -> line.startsWith("http_server_requests_seconds_"))
+                        .anyMatch(
+                                line ->
+                                        line.contains("method=\"GET\"")
+                                                && line.contains("status=\"401\"")
+                                                && line.contains("uri=\"UNKNOWN\"")),
+                "an unapproved route should not expose request path segments; body="
                         + privateResponse.body());
         assertFalse(privateResponse.body().contains("private-canary"));
         assertEquals(401, get(client, applicationPort, "/actuator/prometheus").statusCode());
