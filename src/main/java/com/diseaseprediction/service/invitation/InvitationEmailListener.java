@@ -40,11 +40,10 @@ public class InvitationEmailListener {
     public void onInvitationIssued(InvitationIssued event) {
         try {
             emailSender.send(new EmailMessage(event.email(), SUBJECT, body(event)));
-            log.info("Invitation {} emailed", event.invitationId());
+            log.info("Invitation email sent");
         } catch (RuntimeException failure) {
             log.warn(
-                    "Invitation {} was saved but not emailed ({}); resend it",
-                    event.invitationId(),
+                    "Invitation was saved but email delivery failed type={}; resend it",
                     failure.getClass().getSimpleName());
         }
     }

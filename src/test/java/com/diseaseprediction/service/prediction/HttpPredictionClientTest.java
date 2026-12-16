@@ -3,9 +3,14 @@ package com.diseaseprediction.service.prediction;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.diseaseprediction.api.model.PredictionResult;
@@ -13,11 +18,16 @@ import com.diseaseprediction.api.model.RedFlag;
 import com.diseaseprediction.api.model.SymptomEntry;
 import com.diseaseprediction.api.model.Urgency;
 
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -235,5 +245,63 @@ class HttpPredictionClientTest {
 
         assertEquals(List.of(), result.getRedFlags());
         assertNull(result.getHighestUrgency());
+    }
+
+    @Test
+    void recordsUpstreamStatusOnPredictionClientErrorSpan() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://prediction.test");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://prediction.test/predict"))
+                .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
+
+        Tracer tracer = mock(Tracer.class);
+        Span.Builder spanBuilder = mock(Span.Builder.class);
+        Span span = mock(Span.class);
+        Tracer.SpanInScope scope = mock(Tracer.SpanInScope.class);
+        when(tracer.spanBuilder()).thenReturn(spanBuilder);
+        when(spanBuilder.name(anyString())).thenReturn(spanBuilder);
+        when(spanBuilder.kind(Span.Kind.CLIENT)).thenReturn(spanBuilder);
+        when(spanBuilder.tag(anyString(), anyString())).thenReturn(spanBuilder);
+        when(spanBuilder.start()).thenReturn(span);
+        when(tracer.withSpan(span)).thenReturn(scope);
+        HttpPredictionClient client = new HttpPredictionClient(builder.build(), 5, tracer);
+
+        ResponseStatusException failure =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        ResponseStatusException.class, () -> client.predict("cough", List.of()));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, failure.getStatusCode());
+        verify(span).tag("http.status_code", "422");
+        verify(span).error(failure);
+        server.verify();
+    }
+
+    @Test
+    void preservesUpstreamServerStatusWhenBackendMapsItToBadGateway() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://prediction.test");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("http://prediction.test/predict"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+        Tracer tracer = mock(Tracer.class);
+        Span.Builder spanBuilder = mock(Span.Builder.class);
+        Span span = mock(Span.class);
+        Tracer.SpanInScope scope = mock(Tracer.SpanInScope.class);
+        when(tracer.spanBuilder()).thenReturn(spanBuilder);
+        when(spanBuilder.name(anyString())).thenReturn(spanBuilder);
+        when(spanBuilder.kind(Span.Kind.CLIENT)).thenReturn(spanBuilder);
+        when(spanBuilder.tag(anyString(), anyString())).thenReturn(spanBuilder);
+        when(spanBuilder.start()).thenReturn(span);
+        when(tracer.withSpan(span)).thenReturn(scope);
+        HttpPredictionClient client = new HttpPredictionClient(builder.build(), 5, tracer);
+
+        ResponseStatusException failure =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        ResponseStatusException.class, () -> client.predict("cough", List.of()));
+
+        assertEquals(HttpStatus.BAD_GATEWAY, failure.getStatusCode());
+        verify(span).tag("http.status_code", "503");
+        verify(span).error(failure);
+        server.verify();
     }
 }

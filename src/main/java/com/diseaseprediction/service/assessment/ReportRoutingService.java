@@ -64,7 +64,7 @@ public class ReportRoutingService {
         }
         Doctor doctor = pickDoctor(specialty);
         if (doctor == null) {
-            log.debug("No verified doctor for specialty '{}'; report stays DRAFT", specialty);
+            log.debug("No verified doctor for report; it stays DRAFT");
             return;
         }
         report.sendTo(doctor, now());

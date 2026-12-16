@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.diseaseprediction.TestcontainersConfiguration;
+import com.diseaseprediction.security.FakeHanko;
+import com.diseaseprediction.security.TestTokens;
 import com.diseaseprediction.service.prediction.PredictionClient;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
@@ -15,6 +17,7 @@ import com.sun.net.httpserver.HttpServer;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
+import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
 
 import org.junit.jupiter.api.AfterAll;
@@ -25,17 +28,24 @@ import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfig
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,13 +54,19 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 @SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
             "app.tracing.enabled=true",
             "management.tracing.export.enabled=true",
-            "management.tracing.sampling.probability=1.0"
+            "management.tracing.sampling.probability=1.0",
+            "management.server.port=0"
         })
 @AutoConfigureTracing
-@Import(TestcontainersConfiguration.class)
+@Import({
+    TestcontainersConfiguration.class,
+    TracePropagationIntegrationTest.TraceActorLogProbe.class,
+    TracePropagationIntegrationTest.TraceFailureProbe.class
+})
 @ExtendWith(OutputCaptureExtension.class)
 class TracePropagationIntegrationTest {
     private static final String CANARY = "private-canary";
@@ -64,10 +80,20 @@ class TracePropagationIntegrationTest {
     @Autowired PredictionClient predictions;
     @Autowired Tracer tracer;
     @Autowired SdkTracerProvider provider;
+    @LocalServerPort int applicationPort;
 
     @DynamicPropertySource
     static void services(DynamicPropertyRegistry registry) {
         registry.add("app.prediction.base-url", TracePropagationIntegrationTest::predictionBaseUrl);
+        FakeHanko hanko = FakeHanko.get();
+        registry.add(
+                "spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> FakeHanko.ISSUER);
+        registry.add(
+                "spring.security.oauth2.resourceserver.jwt.jwk-set-uri",
+                () -> hanko.baseUrl() + "/.well-known/jwks.json");
+        registry.add(
+                "spring.security.oauth2.resourceserver.jwt.audiences", () -> FakeHanko.AUDIENCE);
+        registry.add("app.auth.hanko.api-url", hanko::baseUrl);
         registry.add(
                 "management.opentelemetry.tracing.export.otlp.endpoint",
                 () -> "http://127.0.0.1:" + COLLECTOR_PORT + "/v1/traces");
@@ -108,6 +134,186 @@ class TracePropagationIntegrationTest {
                         new String(bytes, StandardCharsets.ISO_8859_1).contains("private-canary"));
             }
         }
+    }
+
+    @Test
+    void realMvcRequestUsesItsReviewedRouteInTheExportedTrace(CapturedOutput output)
+            throws Exception {
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+
+        HttpRequest request =
+                HttpRequest.newBuilder(
+                                URI.create(
+                                        "http://127.0.0.1:"
+                                                + applicationPort
+                                                + "/api/invitations/lookup"))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build();
+        HttpResponse<Void> response =
+                HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+
+        assertEquals(400, response.statusCode());
+        assertTrue(
+                output.getAll()
+                        .contains(
+                                "Request completed method=POST route=/api/invitations/lookup status=400 duration_ms="));
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+        synchronized (EXPORTS) {
+            io.opentelemetry.proto.trace.v1.Span span =
+                    findSpan(EXPORTS, "POST /api/invitations/lookup");
+            assertEquals(
+                    Set.of("http.request.method", "http.route", "http.response.status_code"),
+                    span.getAttributesList().stream()
+                            .map(KeyValue::getKey)
+                            .collect(java.util.stream.Collectors.toSet()));
+            assertEquals("POST", stringAttribute(span, "http.request.method"));
+            assertEquals("/api/invitations/lookup", stringAttribute(span, "http.route"));
+            assertEquals(400L, longAttribute(span, "http.response.status_code"));
+            for (byte[] bytes : EXPORTS) {
+                assertFalse(
+                        new String(bytes, StandardCharsets.ISO_8859_1).contains("request.body"));
+            }
+        }
+    }
+
+    @Test
+    void realServerErrorExportsOnlyTheExceptionSimpleName(CapturedOutput output) throws Exception {
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        FakeHanko.get().reset();
+        String subject = "e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8";
+        String email = "private-canary@example.test";
+        String token = TestTokens.token().subject(subject).email(email, true).build();
+
+        HttpRequest request =
+                HttpRequest.newBuilder(
+                                URI.create(
+                                        "http://127.0.0.1:"
+                                                + applicationPort
+                                                + "/test/observability/failure"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .GET()
+                        .build();
+        HttpResponse<Void> response =
+                HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+
+        assertEquals(500, response.statusCode());
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+        synchronized (EXPORTS) {
+            var span = findSpan(EXPORTS, "GET request");
+            assertEquals(
+                    Set.of(
+                            "http.request.method",
+                            "http.response.status_code",
+                            "enduser.pseudo.id",
+                            "exception.type"),
+                    span.getAttributesList().stream()
+                            .map(KeyValue::getKey)
+                            .collect(java.util.stream.Collectors.toSet()));
+            assertEquals("GET", stringAttribute(span, "http.request.method"));
+            assertEquals(500L, longAttribute(span, "http.response.status_code"));
+            assertEquals("SyntheticFailure", stringAttribute(span, "exception.type"));
+            assertTrue(stringAttribute(span, "enduser.pseudo.id").matches("usr_[0-9a-f]{32}"));
+            for (byte[] bytes : EXPORTS) {
+                String exported = new String(bytes, StandardCharsets.ISO_8859_1);
+                assertFalse(exported.contains(CANARY));
+                assertFalse(exported.contains(subject));
+                assertFalse(exported.contains(email));
+                assertFalse(exported.contains(token));
+            }
+        }
+        assertFalse(output.getAll().contains(CANARY));
+        assertFalse(output.getAll().contains(subject));
+        assertFalse(output.getAll().contains(email));
+        assertFalse(output.getAll().contains(token));
+    }
+
+    @Test
+    void authenticatedMvcTraceContainsOnlyTheKeyedPseudonymousActor(CapturedOutput output)
+            throws Exception {
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        FakeHanko.get().reset();
+        String subject = "e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8";
+        String email = "private-canary@example.test";
+        String token = TestTokens.token().subject(subject).email(email, true).build();
+
+        HttpRequest request =
+                HttpRequest.newBuilder(
+                                URI.create("http://127.0.0.1:" + applicationPort + "/api/me"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .GET()
+                        .build();
+        HttpResponse<Void> response =
+                HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+
+        assertEquals(404, response.statusCode());
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+        synchronized (EXPORTS) {
+            var span = findSpan(EXPORTS, "GET /api/me");
+            String pseudonym = stringAttribute(span, "enduser.pseudo.id");
+            assertTrue(pseudonym.matches("usr_[0-9a-f]{32}"));
+            assertFalse(pseudonym.contains(subject));
+            assertTrue(
+                    output.getAll()
+                            .contains(
+                                    "Request completed method=GET route=/api/me status=404 duration_ms="));
+            assertTrue(output.getAll().contains("actor_id=" + pseudonym));
+            assertEquals(
+                    Set.of(
+                            "http.request.method",
+                            "http.route",
+                            "http.response.status_code",
+                            "enduser.pseudo.id"),
+                    span.getAttributesList().stream()
+                            .map(KeyValue::getKey)
+                            .collect(java.util.stream.Collectors.toSet()));
+            for (byte[] bytes : EXPORTS) {
+                String exported = new String(bytes, StandardCharsets.ISO_8859_1);
+                assertFalse(exported.contains(subject));
+                assertFalse(exported.contains(email));
+                assertFalse(exported.contains(token));
+            }
+        }
+        assertFalse(output.getAll().contains(subject));
+        assertFalse(output.getAll().contains(email));
+        assertFalse(output.getAll().contains(token));
+    }
+
+    @Test
+    void requestLogCorrelationContainsOnlyThePseudonymousActor(CapturedOutput output)
+            throws Exception {
+        TraceActorLogProbe.OBSERVED_ACTOR.set(null);
+        FakeHanko.get().reset();
+        String subject = "e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8";
+        String email = "private-canary@example.test";
+        String token = TestTokens.token().subject(subject).email(email, true).build();
+
+        HttpRequest request =
+                HttpRequest.newBuilder(
+                                URI.create(
+                                        "http://127.0.0.1:"
+                                                + applicationPort
+                                                + "/test/observability/actor"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .GET()
+                        .build();
+        HttpResponse<Void> response =
+                HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
+
+        assertEquals(200, response.statusCode());
+        String pseudonym = TraceActorLogProbe.OBSERVED_ACTOR.get();
+        assertNotNull(pseudonym);
+        assertTrue(pseudonym.matches("usr_[0-9a-f]{32}"));
+        assertTrue(output.getAll().contains("actor_id=" + pseudonym));
+        assertFalse(output.getAll().contains(subject));
+        assertFalse(output.getAll().contains(email));
+        assertFalse(output.getAll().contains(token));
     }
 
     /** Exercises the prediction client directly, not authentication or assessment persistence. */
@@ -207,6 +413,47 @@ class TracePropagationIntegrationTest {
         }
     }
 
+    private static io.opentelemetry.proto.trace.v1.Span findSpan(
+            List<byte[]> exports, String expectedName) {
+        for (byte[] data : exports) {
+            try {
+                for (var resource :
+                        ExportTraceServiceRequest.parseFrom(data).getResourceSpansList()) {
+                    for (var scope : resource.getScopeSpansList()) {
+                        for (var span : scope.getSpansList()) {
+                            if (span.getName().equals(expectedName)) {
+                                return span;
+                            }
+                        }
+                    }
+                }
+            } catch (InvalidProtocolBufferException e) {
+                throw new AssertionError("Collector received invalid OTLP protobuf", e);
+            }
+        }
+        throw new AssertionError(
+                "Could not find span "
+                        + expectedName
+                        + "; exported spans="
+                        + exportedSpanNames(exports));
+    }
+
+    private static String stringAttribute(io.opentelemetry.proto.trace.v1.Span span, String name) {
+        return span.getAttributesList().stream()
+                .filter(attribute -> attribute.getKey().equals(name))
+                .map(attribute -> attribute.getValue().getStringValue())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing span attribute " + name));
+    }
+
+    private static long longAttribute(io.opentelemetry.proto.trace.v1.Span span, String name) {
+        return span.getAttributesList().stream()
+                .filter(attribute -> attribute.getKey().equals(name))
+                .mapToLong(attribute -> attribute.getValue().getIntValue())
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("Missing span attribute " + name));
+    }
+
     private static List<String> exportedSpanNames(List<byte[]> exports) {
         return exports.stream()
                 .flatMap(
@@ -283,4 +530,32 @@ class TracePropagationIntegrationTest {
     }
 
     private record CollectorGate(CountDownLatch entered, CountDownLatch release) {}
+
+    @org.springframework.web.bind.annotation.RestController
+    static class TraceActorLogProbe {
+        private static final org.slf4j.Logger LOG =
+                org.slf4j.LoggerFactory.getLogger(TraceActorLogProbe.class);
+        private static final AtomicReference<String> OBSERVED_ACTOR = new AtomicReference<>();
+
+        @org.springframework.web.bind.annotation.GetMapping("/test/observability/actor")
+        String logActor() {
+            OBSERVED_ACTOR.set(org.slf4j.MDC.get("enduser.pseudo.id"));
+            LOG.info("Trace actor correlation probe");
+            return "ok";
+        }
+    }
+
+    @org.springframework.web.bind.annotation.RestController
+    static class TraceFailureProbe {
+        @org.springframework.web.bind.annotation.GetMapping("/test/observability/failure")
+        String fail() {
+            throw new SyntheticFailure(CANARY + "-exception-message");
+        }
+    }
+
+    private static final class SyntheticFailure extends RuntimeException {
+        private SyntheticFailure(String message) {
+            super(message);
+        }
+    }
 }

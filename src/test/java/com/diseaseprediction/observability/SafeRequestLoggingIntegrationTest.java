@@ -386,7 +386,7 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.WARN);
                                 assertThat(event.getFormattedMessage())
-                                        .contains("type=unknown location=unknown");
+                                        .contains("category=message_suppressed");
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
             assertThat(request(port(second), "async")).isEqualTo(500);
@@ -460,7 +460,8 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.WARN);
                                 assertThat(event.getFormattedMessage())
-                                        .contains("Server event type=unknown location=unknown");
+                                        .contains(
+                                                "Framework event family=spring-web category=message_suppressed");
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
             assertThat(secondEvents.records)
@@ -476,7 +477,8 @@ class SafeRequestLoggingIntegrationTest {
             for (String category :
                     new String[] {
                         "org.springframework.web.servlet.resource.PathResourceResolver",
-                        "org.apache.catalina.connector.Request"
+                        "org.apache.catalina.connector.Request",
+                        "org.springframework.web.servlet.DispatcherServlet"
                     }) {
                 Logger source = logs.getLogger(category);
                 Events raw = new Events();
@@ -492,7 +494,12 @@ class SafeRequestLoggingIntegrationTest {
                 assertThat(raw.records).isEmpty();
                 assertThat(secondEvents.records).hasSize(before + 1);
                 assertThat(secondEvents.records.get(before).getFormattedMessage())
-                        .isEqualTo("Server event type=unknown location=unknown");
+                        .isEqualTo(
+                                "Framework event family="
+                                        + (category.startsWith("org.springframework.web.")
+                                                ? "spring-web"
+                                                : "tomcat")
+                                        + " category=message_suppressed");
             }
 
             Logger disabled = logs.getLogger("org.apache.catalina.connector.Request");
@@ -571,7 +578,7 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.WARN);
                                 assertThat(event.getFormattedMessage())
-                                        .contains("type=unknown location=unknown");
+                                        .contains("category=message_suppressed");
                             });
         } finally {
             safe.detachAppender(resourceEvents);
