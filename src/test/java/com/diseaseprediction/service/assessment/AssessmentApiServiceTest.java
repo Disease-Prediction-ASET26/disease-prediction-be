@@ -22,8 +22,16 @@ import com.diseaseprediction.exception.InvalidAssessmentRequestException;
 import com.diseaseprediction.service.prediction.PredictionClient;
 import com.diseaseprediction.service.profile.ProfileService;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
+import io.micrometer.tracing.Tracer;
+
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -35,6 +43,11 @@ class AssessmentApiServiceTest {
 
     /** The service with storage and the patient lookup stubbed: these tests cover the logic. */
     static AssessmentApiService serviceWith(PredictionClient client) {
+        return serviceWith(client, null);
+    }
+
+    private static AssessmentApiService serviceWith(
+            PredictionClient client, MeterRegistry meterRegistry) {
         Patient patient = Mockito.mock(Patient.class);
         Mockito.when(patient.getId()).thenReturn(UUID.randomUUID());
         ProfileService profiles = Mockito.mock(ProfileService.class);
@@ -51,8 +64,136 @@ class AssessmentApiServiceTest {
                                 Mockito.any(),
                                 Mockito.anyBoolean()))
                 .thenReturn(stored);
+        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        if (meterRegistry != null) {
+            beanFactory.addBean("meterRegistry", meterRegistry);
+        }
         return new AssessmentApiService(
-                client, profiles, history, new AssessmentSnapshots(JsonMapper.builder().build()));
+                client,
+                profiles,
+                history,
+                new AssessmentSnapshots(JsonMapper.builder().build()),
+                beanFactory.getBeanProvider(Tracer.class),
+                beanFactory.getBeanProvider(MeterRegistry.class));
+    }
+
+    @Test
+    void recordsBoundedProfileAndPersistenceStageMetrics() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        AssessmentApiService service =
+                serviceWith(clientReturning(new PredictionResult()), registry);
+
+        service.runAssessment(
+                new AssessmentRequest()
+                        .freeText("private clinical note")
+                        .symptomEntries(List.of()));
+
+        var stageTimers = registry.find("disease_prediction_backend_stage_duration").timers();
+        assertEquals(6, stageTimers.size());
+        for (Timer timer : stageTimers) {
+            assertEquals(
+                    List.of("stage"),
+                    timer.getId().getTags().stream().map(tag -> tag.getKey()).toList());
+        }
+        assertEquals(
+                1,
+                registry.get("disease_prediction_backend_stage_duration")
+                        .tag("stage", "profile.lookup")
+                        .timer()
+                        .count());
+        assertEquals(
+                1,
+                registry.get("disease_prediction_backend_stage_duration")
+                        .tag("stage", "persistence.create")
+                        .timer()
+                        .count());
+        assertEquals(
+                0,
+                registry.get("disease_prediction_backend_stage_duration")
+                        .tag("stage", "persistence.update")
+                        .timer()
+                        .count());
+    }
+
+    @Test
+    void recordsStageFailuresWithOnlyTheFixedStageLabel() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        Patient patient = Mockito.mock(Patient.class);
+        ProfileService profiles = Mockito.mock(ProfileService.class);
+        Mockito.when(profiles.requireConsentingPatient()).thenReturn(patient);
+        AssessmentHistoryService history = Mockito.mock(AssessmentHistoryService.class);
+        Mockito.when(
+                        history.create(
+                                Mockito.any(),
+                                Mockito.any(),
+                                Mockito.any(),
+                                Mockito.anyInt(),
+                                Mockito.any(),
+                                Mockito.anyBoolean()))
+                .thenAnswer(
+                        invocation -> {
+                            throw new IllegalStateException("private failure detail");
+                        });
+        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        beanFactory.addBean("meterRegistry", registry);
+        AssessmentApiService service =
+                new AssessmentApiService(
+                        clientReturning(new PredictionResult()),
+                        profiles,
+                        history,
+                        new AssessmentSnapshots(JsonMapper.builder().build()),
+                        beanFactory.getBeanProvider(Tracer.class),
+                        beanFactory.getBeanProvider(MeterRegistry.class));
+
+        IllegalStateException failure =
+                assertThrows(
+                        IllegalStateException.class,
+                        () ->
+                                service.runAssessment(
+                                        new AssessmentRequest()
+                                                .freeText("private clinical note")
+                                                .symptomEntries(List.of())));
+
+        assertEquals("private failure detail", failure.getMessage());
+        var stageCounters = registry.find("disease_prediction_backend_stage_failures").counters();
+        assertEquals(6, stageCounters.size());
+        for (var counter : stageCounters) {
+            assertEquals(
+                    List.of("stage"),
+                    counter.getId().getTags().stream().map(tag -> tag.getKey()).toList());
+        }
+        assertEquals(
+                1,
+                registry.get("disease_prediction_backend_stage_failures")
+                        .tag("stage", "persistence.create")
+                        .counter()
+                        .count());
+        assertEquals(
+                0,
+                registry.get("disease_prediction_backend_stage_failures")
+                        .tag("stage", "profile.lookup")
+                        .counter()
+                        .count());
+    }
+
+    @Test
+    void exportsDashboardCompatiblePrometheusHistogramWithoutClinicalLabels() {
+        PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        AssessmentApiService service =
+                serviceWith(clientReturning(new PredictionResult()), registry);
+
+        service.runAssessment(
+                new AssessmentRequest()
+                        .freeText("private clinical note")
+                        .symptomEntries(List.of()));
+
+        String scrape = registry.scrape();
+        assertTrue(scrape.contains("disease_prediction_backend_stage_duration_seconds_bucket"));
+        assertTrue(scrape.contains("disease_prediction_backend_stage_failures_total"));
+        assertTrue(scrape.contains("stage=\"profile.lookup\""));
+        assertTrue(scrape.contains("stage=\"persistence.create\""));
+        assertFalse(scrape.contains("private clinical note"));
+        registry.close();
     }
 
     /** Records what the follow-up path forwarded to the prediction client. */

@@ -18,6 +18,7 @@ public final class SafeTomcatLogFilter extends TurboFilter {
             LoggerFactory.getLogger("com.diseaseprediction.observability.request_failure");
     private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
+    private static final Pattern PSEUDONYMOUS_ACTOR = Pattern.compile("usr_[0-9a-f]{32}");
 
     @Override
     public FilterReply decide(
@@ -32,9 +33,9 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                 name.startsWith("org.apache.catalina.")
                         || name.startsWith("org.apache.coyote.")
                         || name.startsWith("org.apache.tomcat.");
+        boolean springWebLogger = name.startsWith("org.springframework.web.");
         // These loggers can emit raw request bytes or a URL without a Throwable at TRACE/DEBUG.
-        if ((serverLogger || name.startsWith("org.springframework.web."))
-                && level.levelInt < Level.INFO_INT) {
+        if ((serverLogger || springWebLogger) && level.levelInt < Level.INFO_INT) {
             return FilterReply.DENY;
         }
         boolean requestFailureLogger =
@@ -53,6 +54,10 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                                 "org.springframework.web.servlet.resource.ResourceHandlerUtils")
                         || name.equals(
                                 "org.springframework.web.servlet.resource.PathResourceResolver");
+        // Unlisted server/framework WARN and ERROR records can also embed a request target or
+        // user-supplied value. Keep the severity, but replace their message at the source.
+        boolean frameworkFailureLogger =
+                (serverLogger || springWebLogger) && level.levelInt >= Level.WARN_INT;
         Throwable original = failure;
         if (original == null
                 && arguments != null
@@ -62,7 +67,7 @@ public final class SafeTomcatLogFilter extends TurboFilter {
         }
         // A null message and no Throwable is a logging-enabled check, not an actual record.
         // These categories may preformat private values even when no Throwable is passed.
-        if ((!requestFailureLogger && !mvcResolverLogger)
+        if ((!requestFailureLogger && !mvcResolverLogger && !frameworkFailureLogger)
                 || (message == null && original == null)) {
             return FilterReply.NEUTRAL;
         }
@@ -82,10 +87,15 @@ public final class SafeTomcatLogFilter extends TurboFilter {
         }
         // Never reuse the original message: Tomcat may have already put the URL or exception
         // message inside it. Logging here must not change the result of the request.
-        String replacement =
-                original == null
-                        ? "Server event type={} location={}"
-                        : "Request failed type={} location={}";
+        String replacement;
+        Object[] replacementArguments;
+        if (original == null) {
+            replacement = "Framework event family={} category=message_suppressed";
+            replacementArguments = new Object[] {springWebLogger ? "spring-web" : "tomcat"};
+        } else {
+            replacement = "Request failed type={} location={}";
+            replacementArguments = new Object[] {type, location};
+        }
         Map<String, String> originalMdc = null;
         boolean mdcCaptured = false;
         try {
@@ -101,13 +111,17 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                         MDC.put("spanId", spanId);
                     }
                 }
+                String actor = originalMdc.get("enduser.pseudo.id");
+                if (validId(actor, PSEUDONYMOUS_ACTOR)) {
+                    MDC.put("enduser.pseudo.id", actor);
+                }
             }
             if (level.isGreaterOrEqual(Level.ERROR)) {
-                SAFE.error(replacement, type, location);
+                SAFE.error(replacement, replacementArguments);
             } else if (level.isGreaterOrEqual(Level.WARN)) {
-                SAFE.warn(replacement, type, location);
+                SAFE.warn(replacement, replacementArguments);
             } else {
-                SAFE.info(replacement, type, location);
+                SAFE.info(replacement, replacementArguments);
             }
         } catch (RuntimeException ignored) {
             // The original record is still suppressed if diagnostic logging fails.

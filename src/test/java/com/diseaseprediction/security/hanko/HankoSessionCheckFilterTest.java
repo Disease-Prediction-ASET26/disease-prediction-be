@@ -2,10 +2,14 @@ package com.diseaseprediction.security.hanko;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.diseaseprediction.observability.SafeExceptionDetails;
 import com.diseaseprediction.security.ProblemAuthenticationEntryPoint;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -21,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Cache lifetime of the session check: at most the TTL and never past the token's expiry. */
+@ExtendWith(OutputCaptureExtension.class)
 class HankoSessionCheckFilterTest {
 
     private static final Duration TTL = Duration.ofSeconds(60);
@@ -85,6 +90,37 @@ class HankoSessionCheckFilterTest {
 
         assertThat(response.getStatus()).isEqualTo(200);
         assertThat(calls).hasValue(0);
+    }
+
+    @Test
+    void logsOnlyTheFixedFailureCategoryAndSafeExceptionType(CapturedOutput output)
+            throws Exception {
+        String canary = "failure-message-canary token-canary email-canary@example.test";
+        HankoSessionCheckFilter unavailableFilter =
+                new HankoSessionCheckFilter(
+                        token -> {
+                            throw new IdentityProviderUnavailableException(canary);
+                        },
+                        new ProblemAuthenticationEntryPoint(),
+                        TTL,
+                        clock);
+        SecurityContextHolder.getContext()
+                .setAuthentication(
+                        new JwtAuthenticationToken(
+                                jwt("session-canary", clock.instant().plus(Duration.ofHours(1))),
+                                List.of()));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        unavailableFilter.doFilter(new MockHttpServletRequest(), response, new MockFilterChain());
+
+        assertThat(response.getStatus()).isEqualTo(503);
+        assertThat(output)
+                .contains("category=identity-unavailable")
+                .contains(
+                        "exception_type="
+                                + SafeExceptionDetails.type(
+                                        new IdentityProviderUnavailableException(canary)))
+                .doesNotContain(canary);
     }
 
     private int run(Jwt jwt) throws Exception {

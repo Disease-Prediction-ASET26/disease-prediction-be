@@ -5,6 +5,7 @@ import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.TraceState;
 import io.opentelemetry.sdk.common.CompletableResultCode;
 import io.opentelemetry.sdk.common.InstrumentationLibraryInfo;
@@ -20,35 +21,10 @@ import java.net.URI;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Exports a strict allowlist, including when a framework captures an exception or URL. */
 final class SafeSpanExporter implements SpanExporter {
-    private static final Set<String> METHODS =
-            Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
-    private static final Set<String> HTTP_ROUTES =
-            Set.of(
-                    "/api/me",
-                    "/api/me/consents",
-                    "/api/invitations/lookup",
-                    "/api/me/invitation",
-                    "/api/doctor/reports",
-                    "/api/doctor/reports/{reportId}",
-                    "/api/doctor/reports/{reportId}/review",
-                    "/api/admin/invitations",
-                    "/api/admin/invitations/{invitationId}/resend",
-                    "/api/admin/invitations/{invitationId}/revoke",
-                    "/api/admin/users",
-                    "/api/admin/users/{userId}/deactivate",
-                    "/api/admin/users/{userId}/reactivate",
-                    "/api/admin/doctors/{userId}/verify",
-                    "/api/admin/audit-events",
-                    "/api/admin/overview",
-                    "/api/assessments",
-                    "/api/assessments/followup",
-                    "/api/assessments/{assessmentId}/report/send",
-                    "/api/assessments/{assessmentId}");
-    private static final Set<String> HTTP_CLIENT_PATHS =
-            Set.of("/predict", "/predict/followup", "/sessions/validate");
     private static final Set<String> ENVIRONMENTS = Set.of("development", "production", "local");
     private final SpanExporter delegate;
     private final Resource resource;
@@ -81,14 +57,39 @@ final class SafeSpanExporter implements SpanExporter {
     }
 
     private record SafeSpan(SpanData source, Resource resource) implements SpanData {
-        private static final AttributeKey<String> METHOD = AttributeKey.stringKey("http.method");
         private static final AttributeKey<String> REQUEST_METHOD =
                 AttributeKey.stringKey("http.request.method");
-        private static final AttributeKey<String> STATUS =
+        private static final AttributeKey<String> LEGACY_METHOD =
+                AttributeKey.stringKey("http.method");
+        private static final AttributeKey<String> MICROMETER_METHOD =
+                AttributeKey.stringKey("method");
+        private static final AttributeKey<String> MICROMETER_ROUTE = AttributeKey.stringKey("uri");
+        private static final AttributeKey<String> LEGACY_STATUS =
                 AttributeKey.stringKey("http.status_code");
+        private static final AttributeKey<String> MICROMETER_STATUS =
+                AttributeKey.stringKey("status");
         private static final AttributeKey<Long> RESPONSE_STATUS =
                 AttributeKey.longKey("http.response.status_code");
         private static final AttributeKey<String> ROUTE = AttributeKey.stringKey("http.route");
+        private static final AttributeKey<String> SAFE_METHOD =
+                AttributeKey.stringKey("http.request.method");
+        private static final AttributeKey<String> SAFE_ROUTE = AttributeKey.stringKey("http.route");
+        private static final AttributeKey<Long> SAFE_STATUS =
+                AttributeKey.longKey("http.response.status_code");
+        private static final AttributeKey<String> PSEUDONYMOUS_ACTOR =
+                AttributeKey.stringKey("enduser.pseudo.id");
+        private static final AttributeKey<String> SAFE_PSEUDONYMOUS_ACTOR =
+                AttributeKey.stringKey("enduser.pseudo.id");
+        private static final AttributeKey<String> SAFE_EXCEPTION_TYPE =
+                AttributeKey.stringKey("exception.type");
+        private static final AttributeKey<String> EXCEPTION_TYPE =
+                AttributeKey.stringKey("exception.type");
+        private static final Pattern SAFE_EXCEPTION_CLASS_NAME =
+                Pattern.compile(
+                        "(?=.{1,256}$)(?:[A-Za-z_$][A-Za-z0-9_$]*\\.)*"
+                                + "[A-Za-z_$][A-Za-z0-9_$]*(?:\\$[A-Za-z_$][A-Za-z0-9_$]*)*");
+        private static final Pattern SAFE_EXCEPTION_SIMPLE_NAME =
+                Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]{0,127}");
         private static final AttributeKey<String> URL_PATH = AttributeKey.stringKey("url.path");
         private static final AttributeKey<String> HTTP_TARGET =
                 AttributeKey.stringKey("http.target");
@@ -98,22 +99,26 @@ final class SafeSpanExporter implements SpanExporter {
         @Override
         public String getName() {
             String method = safeMethod();
+            String route = safeRoute();
             if (method == null && hasMethodAttribute()) {
-                return "operation";
+                return route == null ? "operation" : route;
             }
 
-            String route = source.getAttributes().get(ROUTE);
+            if (source.getKind() == SpanKind.INTERNAL
+                    && SafeHttpRoutes.INTERNAL_SPANS.contains(source.getName())) {
+                return source.getName();
+            }
             if (source.getKind() == SpanKind.CLIENT) {
-                if (route != null && HTTP_CLIENT_PATHS.contains(route)) {
+                if (route != null && SafeHttpRoutes.CLIENT_PATHS.contains(route)) {
                     return routeName(method, route);
                 }
                 String path = clientPath();
-                if (path != null && HTTP_CLIENT_PATHS.contains(path)) {
+                if (path != null && SafeHttpRoutes.CLIENT_PATHS.contains(path)) {
                     return routeName(method, path);
                 }
             }
 
-            if (route != null && HTTP_ROUTES.contains(route)) {
+            if (route != null && SafeHttpRoutes.SERVER_ROUTES.contains(route)) {
                 return routeName(method, route);
             }
 
@@ -122,7 +127,9 @@ final class SafeSpanExporter implements SpanExporter {
 
         private boolean hasMethodAttribute() {
             Attributes attributes = source.getAttributes();
-            return attributes.get(REQUEST_METHOD) != null || attributes.get(METHOD) != null;
+            return attributes.get(REQUEST_METHOD) != null
+                    || attributes.get(LEGACY_METHOD) != null
+                    || attributes.get(MICROMETER_METHOD) != null;
         }
 
         private static String routeName(String method, String route) {
@@ -154,39 +161,101 @@ final class SafeSpanExporter implements SpanExporter {
         }
 
         private String safeMethod() {
-            String method = source.getAttributes().get(REQUEST_METHOD);
-            if (method == null) {
-                method = source.getAttributes().get(METHOD);
+            Attributes attributes = source.getAttributes();
+            for (AttributeKey<String> key :
+                    List.of(REQUEST_METHOD, LEGACY_METHOD, MICROMETER_METHOD)) {
+                String method = attributes.get(key);
+                if (method != null && SafeHttpRoutes.METHODS.contains(method)) {
+                    return method;
+                }
             }
-            return method != null && METHODS.contains(method) ? method : null;
+            return null;
+        }
+
+        private String safeRoute() {
+            Attributes attributes = source.getAttributes();
+            for (AttributeKey<String> key : List.of(ROUTE, MICROMETER_ROUTE)) {
+                String route = attributes.get(key);
+                if (isAllowedRoute(route)) {
+                    return route;
+                }
+            }
+            return null;
+        }
+
+        private boolean isAllowedRoute(String route) {
+            return route != null
+                    && (SafeHttpRoutes.SERVER_ROUTES.contains(route)
+                            || (source.getKind() == SpanKind.CLIENT
+                                    && SafeHttpRoutes.CLIENT_PATHS.contains(route)));
+        }
+
+        private Long safeStatus() {
+            Attributes attributes = source.getAttributes();
+            Long responseStatus = attributes.get(RESPONSE_STATUS);
+            if (isValidStatus(responseStatus)) {
+                return responseStatus;
+            }
+            for (AttributeKey<String> key : List.of(LEGACY_STATUS, MICROMETER_STATUS)) {
+                String value = attributes.get(key);
+                if (value != null && value.matches("[1-5][0-9][0-9]")) {
+                    return Long.valueOf(value);
+                }
+            }
+            return null;
+        }
+
+        private static boolean isValidStatus(Long status) {
+            return status != null && status >= 100 && status <= 599;
         }
 
         @Override
         public Attributes getAttributes() {
-            Attributes attributes = source.getAttributes();
             AttributesBuilder safe = Attributes.builder();
-            for (AttributeKey<String> key : List.of(METHOD, REQUEST_METHOD)) {
-                String value = attributes.get(key);
-                if (value != null && METHODS.contains(value)) {
-                    safe.put(key, value);
-                }
+            String method = safeMethod();
+            if (method != null) {
+                safe.put(SAFE_METHOD, method);
             }
-            String route = attributes.get(ROUTE);
-            if (route != null
-                    && (HTTP_ROUTES.contains(route)
-                            || (source.getKind() == SpanKind.CLIENT
-                                    && HTTP_CLIENT_PATHS.contains(route)))) {
-                safe.put(ROUTE, route);
+            String route = safeRoute();
+            if (route != null) {
+                safe.put(SAFE_ROUTE, route);
             }
-            String status = attributes.get(STATUS);
-            if (status != null && status.matches("[1-5][0-9][0-9]")) {
-                safe.put(STATUS, status);
+            Long status = safeStatus();
+            if (status != null) {
+                safe.put(SAFE_STATUS, status);
             }
-            Long responseStatus = attributes.get(RESPONSE_STATUS);
-            if (responseStatus != null && responseStatus >= 100 && responseStatus <= 599) {
-                safe.put(RESPONSE_STATUS, responseStatus);
+            String actor = source.getAttributes().get(PSEUDONYMOUS_ACTOR);
+            if (actor != null && actor.matches("usr_[0-9a-f]{32}")) {
+                safe.put(SAFE_PSEUDONYMOUS_ACTOR, actor);
+            }
+            String exceptionType = safeExceptionType();
+            if (exceptionType != null) {
+                safe.put(SAFE_EXCEPTION_TYPE, exceptionType);
             }
             return safe.build();
+        }
+
+        private String safeExceptionType() {
+            Long status = safeStatus();
+            if (source.getStatus().getStatusCode() != StatusCode.ERROR
+                    && (status == null || status < 500)) {
+                return null;
+            }
+            for (EventData event : source.getEvents()) {
+                if (!"exception".equals(event.getName())) {
+                    continue;
+                }
+                String type = event.getAttributes().get(EXCEPTION_TYPE);
+                if (type == null || !SAFE_EXCEPTION_CLASS_NAME.matcher(type).matches()) {
+                    continue;
+                }
+                int packageSeparator = Math.max(type.lastIndexOf('.'), type.lastIndexOf('$'));
+                String simpleName = type.substring(packageSeparator + 1);
+                if (SAFE_EXCEPTION_SIMPLE_NAME.matcher(simpleName).matches()) {
+                    return simpleName;
+                }
+            }
+            return null;
         }
 
         private static SpanContext withoutTraceState(SpanContext context) {

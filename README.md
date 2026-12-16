@@ -120,18 +120,45 @@ authentication, and only on that distinct port.
 Set `TRACING_ENABLED=true` to export sampled OpenTelemetry traces. Set
 `TRACING_ENDPOINT` to the private collector's complete `/v1/traces` URL and
 `TRACING_SAMPLE_RATE` between `0` and `1` (default `0.1`). The exporter uses a
-bounded asynchronous queue. It allows only HTTP methods, status codes, and
-reviewed API route templates in span attributes. Known prediction and identity
+bounded asynchronous queue. It validates the framework's HTTP method, route and
+status tags, then exports only canonical HTTP attributes and reviewed API route
+templates. Known prediction and identity
 client calls use fixed operation names. Prediction client spans include the
 HTTP method when present, for example `POST /predict` and
 `POST /predict/followup`. Server span names include the method when available
 and one of the reviewed `/api/...` route templates. When method metadata is
 absent, an exact reviewed route or path template is used alone. URLs, query
-strings, SQL, exception messages, events, trace state, and unknown attributes
-are removed; unknown routes keep a generic span name.
-Keep request bodies and personal data out of logs and any new instrumentation.
-The console log correlation pattern renders trace and span IDs, so Grafana can
-link sampled request logs to a trace. Unsampled traces may not be retained.
+strings, SQL, exception messages, stacks, trace state, and unknown attributes
+are removed. Error spans may retain only the exception's simple class name as
+`exception.type`; at most one source event is kept in memory for this extraction,
+and the exporter removes all events before export. Unknown routes keep a generic
+span name.
+After Hanko session validation and the account-status check, authenticated
+requests with a canonical UUID subject may include `enduser.pseudo.id` on the
+server span and in request-scoped log correlation. It is `usr_` plus a 128-bit
+HMAC-SHA256 pseudonym, using a domain-separated key derived from
+`DATA_ENCRYPTION_KEY`. The raw subject, email, and token are not exported or
+logged. The pseudonym is not added to metrics and changes if
+`DATA_ENCRYPTION_KEY` changes. Keep request bodies and personal data out of
+logs and any new instrumentation.
+The console log correlation pattern renders trace and span IDs plus the actor
+pseudonym, so Grafana can link sampled request logs to a trace and correlate
+requests from the same account. Unsampled traces may not be retained.
+Each completed HTTP request logs only its allowlisted method and route template,
+numeric response status, and elapsed milliseconds. If Spring Security rejects
+a request before MVC selects a handler, the filter matches its path only against
+the same finite route templates and never logs path values. Unknown methods or
+routes are logged as `unknown`. A validated actor pseudonym appears in the log
+correlation fields after authentication. Expected 4xx responses log at INFO;
+5xx responses log at ERROR. Request URLs, query strings, headers, bodies, and
+exception text are not included.
+
+Assessment traces add fixed spans for patient lookup, assessment persistence,
+and report sending. The `disease_prediction_backend_stage_duration` histogram
+and `disease_prediction_backend_stage_failures_total` counter use the same six
+fixed stage names; their only label is `stage`. The AI call has its own client
+span, while the HTTP request metric remains the per-endpoint latency view. No
+patient or clinical values are stage attributes or metric labels.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
@@ -145,12 +172,12 @@ replacement may have no trace ID. The original message, exception, and causes
 are discarded.
 Access-audit and bootstrap-invitation failures use the same safe details.
 
-This protection covers the named loggers in the [request log filter](src/main/java/com/diseaseprediction/observability/SafeTomcatLogFilter.java), not
-all application, library, SQL, authentication, or access logs. Do not log
-request data in those paths or enable verbose logging for them. Spring MVC's
-interceptor cleanup and response-status resolver failure loggers are not
-covered; review their logging before adding interceptors or changing exception
-handling. The application
+This protection sanitizes Tomcat/container and Spring Web `WARN`/`ERROR` records,
+along with fixed request-bearing resolver categories, before appenders see them.
+It drops `TRACE`/`DEBUG` records from those framework packages. It does not
+cover all application, library, SQL, authentication, or access logs. Do not log
+request data in those paths or enable verbose logging for them. Review logging
+when adding interceptors or changing exception handling. The application
 checks at startup that Logback is active and Java Util Logging (JUL) routes through
 the SLF4J bridge. It rejects custom JUL configuration files, configuration classes,
 and log managers. Modifying the JDK's default JUL configuration, adding handlers
@@ -163,7 +190,8 @@ handling.
 
 The tracing integration test uses separate local prediction and collector stubs to
 check that the prediction client continues during collector failures and that new
-exports resume. It does not exercise authenticated assessment persistence.
+exports resume. It also checks a public MVC request against the reviewed route
+allowlist. It does not exercise authenticated assessment persistence.
 
 ## Tests and coverage
 

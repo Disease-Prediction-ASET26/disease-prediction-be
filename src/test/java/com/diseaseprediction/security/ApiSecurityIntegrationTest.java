@@ -114,7 +114,10 @@ class ApiSecurityIntegrationTest extends AuthenticatedApiTest {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.code").value("identity-unavailable"));
 
-        assertThat(output).contains("Hanko session check failed");
+        assertThat(output)
+                .contains("category=identity-unavailable")
+                .contains(
+                        "exception_type=com.diseaseprediction.security.hanko.IdentityProviderUnavailableException");
         assertThat(output).doesNotContain(token);
     }
 

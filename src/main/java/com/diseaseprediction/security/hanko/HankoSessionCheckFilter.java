@@ -1,5 +1,6 @@
 package com.diseaseprediction.security.hanko;
 
+import com.diseaseprediction.observability.SafeExceptionDetails;
 import com.diseaseprediction.security.ProblemResponseWriter;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
@@ -91,7 +92,9 @@ public class HankoSessionCheckFilter extends OncePerRequestFilter {
             try {
                 valid = sessionClient.isSessionValid(jwt.getTokenValue());
             } catch (IdentityProviderUnavailableException exception) {
-                log.warn("Refusing request: {}", exception.getMessage());
+                log.warn(
+                        "Request refused category=identity-unavailable exception_type={}",
+                        SafeExceptionDetails.type(exception));
                 SecurityContextHolder.clearContext();
                 ProblemResponseWriter.write(
                         response,

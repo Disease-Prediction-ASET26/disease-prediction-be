@@ -308,7 +308,7 @@ public class InvitationService {
                 new UserInvitation(
                         validEmail(email), BOOTSTRAP_ADMIN_NAME, UserRole.ADMIN, null, null, now);
         UUID id = issue(invitation, now).getId();
-        log.info("Bootstrap invitation {} issued for the first administrator", id);
+        log.info("Bootstrap invitation issued for the first administrator");
         return Optional.of(id);
     }
 

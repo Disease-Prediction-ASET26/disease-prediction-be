@@ -5,8 +5,6 @@ import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -18,14 +16,12 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * {@link EmailSender} over SMTP with Spring's {@link JavaMailSender} (MDD Iteration 12c). Sends
- * plain-text UTF-8 mail. Neither the recipient nor the body is logged: the body may hold an
+ * plain-text UTF-8 mail. The recipient, subject, and body are not logged; the body may hold an
  * invitation link.
  */
 @Service
 @EnableConfigurationProperties(MailProperties.class)
 public class SmtpEmailSender implements EmailSender {
-
-    private static final Logger log = LoggerFactory.getLogger(SmtpEmailSender.class);
 
     private final JavaMailSender mailSender;
     private final MailProperties properties;
@@ -52,10 +48,6 @@ public class SmtpEmailSender implements EmailSender {
         try {
             mailSender.send(mime);
         } catch (MailException failure) {
-            log.warn(
-                    "Could not send email '{}': {}",
-                    message.subject(),
-                    failure.getClass().getSimpleName());
             throw new EmailDeliveryException("The mail server did not accept the email.", failure);
         }
     }
