@@ -8,6 +8,8 @@ import ch.qos.logback.core.spi.FilterReply;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.Marker;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -54,8 +56,15 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                                 "org.springframework.web.servlet.resource.ResourceHandlerUtils")
                         || name.equals(
                                 "org.springframework.web.servlet.resource.PathResourceResolver");
+        boolean expectedNotFoundLogger =
+                name.equals("org.springframework.web.servlet.PageNotFound")
+                        || name.equals(
+                                "org.springframework.web.servlet.resource.ResourceHandlerUtils")
+                        || name.equals(
+                                "org.springframework.web.servlet.resource.PathResourceResolver");
         // Unlisted server/framework WARN and ERROR records can also embed a request target or
-        // user-supplied value. Keep the severity, but replace their message at the source.
+        // user-supplied value. Replace their message at the source; expected client outcomes below
+        // are INFO because the request completion record already includes their route and status.
         boolean frameworkFailureLogger =
                 (serverLogger || springWebLogger) && level.levelInt >= Level.WARN_INT;
         Throwable original = failure;
@@ -76,6 +85,13 @@ public final class SafeTomcatLogFilter extends TurboFilter {
         if (!level.isGreaterOrEqual(logger.getEffectiveLevel())) {
             return FilterReply.DENY;
         }
+
+        boolean expectedClientOutcome =
+                level.levelInt == Level.WARN_INT
+                        && (expectedNotFoundLogger
+                                || (name.equals(
+                                                "org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver")
+                                        && isClientErrorResponse()));
 
         String type = "unknown";
         String location = "unknown";
@@ -118,7 +134,7 @@ public final class SafeTomcatLogFilter extends TurboFilter {
             }
             if (level.isGreaterOrEqual(Level.ERROR)) {
                 SAFE.error(replacement, replacementArguments);
-            } else if (level.isGreaterOrEqual(Level.WARN)) {
+            } else if (level.isGreaterOrEqual(Level.WARN) && !expectedClientOutcome) {
                 SAFE.warn(replacement, replacementArguments);
             } else {
                 SAFE.info(replacement, replacementArguments);
@@ -143,5 +159,18 @@ public final class SafeTomcatLogFilter extends TurboFilter {
 
     private static boolean validId(String value, Pattern pattern) {
         return value != null && pattern.matcher(value).matches() && !value.matches("0+");
+    }
+
+    private static boolean isClientErrorResponse() {
+        if (!(RequestContextHolder.getRequestAttributes()
+                instanceof ServletRequestAttributes requestAttributes)) {
+            return false;
+        }
+        var response = requestAttributes.getResponse();
+        if (response == null) {
+            return false;
+        }
+        int status = response.getStatus();
+        return status >= 400 && status < 500;
     }
 }

@@ -183,7 +183,10 @@ Access-audit and bootstrap-invitation failures use the same safe details.
 
 This protection sanitizes Tomcat/container and Spring Web `WARN`/`ERROR` records,
 along with fixed request-bearing resolver categories, before appenders see them.
-It drops `TRACE`/`DEBUG` records from those framework packages. It does not
+Expected MVC 4xx validation and not-found records are written at INFO; request
+completion already records the canonical route, status, and duration. Other
+framework warnings and all errors keep their severity. It drops `TRACE`/`DEBUG`
+records from those framework packages. It does not
 cover all application, library, SQL, authentication, or access logs. Do not log
 request data in those paths or enable verbose logging for them. Review logging
 when adding interceptors or changing exception handling. The application
