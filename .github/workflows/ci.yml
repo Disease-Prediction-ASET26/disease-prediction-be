@@ -18,8 +18,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: false
 jobs:
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -114,6 +114,9 @@ jobs:
         cache: maven
     - name: Check Java formatting and package
       run: bash mvnw -B -ntp spotless:check -DskipTests package
+    - name: Pre-resolve Surefire provider for downstream test jobs
+      if: ${{ needs.changes.outputs.unit_test == 'true' || needs.changes.outputs.integration_test == 'true' }}
+      run: bash mvnw -B -ntp -Dtest=TraceActorIdGeneratorTest -Dsurefire.failIfNoSpecifiedTests=true test
     - name: Archive resolved Maven artifacts for downstream jobs
       if: ${{ needs.changes.outputs.unit_test == 'true' || needs.changes.outputs.integration_test == 'true' }}
       run: tar -C "$HOME/.m2" -cf "$RUNNER_TEMP/backend-maven-repository.tar" repository
