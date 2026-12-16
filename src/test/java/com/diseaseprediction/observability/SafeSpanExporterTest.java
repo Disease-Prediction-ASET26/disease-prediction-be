@@ -82,6 +82,88 @@ class SafeSpanExporterTest {
     }
 
     @Test
+    void canonicalizesServerPathWhenRouteIsMissingAndDropsSensitiveQuery() {
+        String assessmentId = "123e4567-e89b-12d3-a456-426614174000";
+        String sensitiveQuery = "email=private-canary@example.test";
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("GET /api/assessments/" + assessmentId)
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("http.request.method", "GET");
+        original.setAttribute(
+                "http.target", "/api/assessments/" + assessmentId + "?" + sensitiveQuery);
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("GET /api/assessments/{assessmentId}", span.getName());
+        assertEquals(
+                "/api/assessments/{assessmentId}",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertFalse(span.getName().contains(assessmentId));
+        assertFalse(span.toString().contains(assessmentId));
+        assertFalse(span.toString().contains(sensitiveQuery));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void canonicalizesRequestContextOnInternalSpringSpan() {
+        String assessmentId = "123e4567-e89b-12d3-a456-426614174000";
+        String sensitiveQuery = "symptom=private-canary";
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original = provider.get("test").spanBuilder("operation").startSpan();
+        original.setAttribute("http.request.method", "POST");
+        original.setAttribute(
+                "url.path", "/api/assessments/" + assessmentId + "?" + sensitiveQuery);
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("POST /api/assessments/{assessmentId}", span.getName());
+        assertEquals(
+                "/api/assessments/{assessmentId}",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertEquals(
+                "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertFalse(span.toString().contains(assessmentId));
+        assertFalse(span.toString().contains(sensitiveQuery));
+        provider.close();
+    }
+
+    @Test
+    void doesNotInferAnInternalRouteWithoutAReviewedHttpMethod() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original = provider.get("test").spanBuilder("operation").startSpan();
+        original.setAttribute("url.path", "/api/assessments/private-canary");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("operation", span.getName());
+        assertTrue(span.getAttributes().isEmpty());
+        assertFalse(span.toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
     void retainsOnlySimpleExceptionTypeOnErrorSpans() {
         CapturingExporter destination = new CapturingExporter();
         SdkTracerProvider provider =
@@ -390,6 +472,37 @@ class SafeSpanExporterTest {
         assertEquals(
                 "/predict/followup",
                 span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void retainsOnlyTheMappedUpstreamStatusOnPredictionClientErrors() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("prediction.client")
+                        .setSpanKind(SpanKind.CLIENT)
+                        .startSpan();
+        original.setAttribute("http.request.method", "POST");
+        original.setAttribute("http.route", "/predict");
+        original.setAttribute("http.status_code", "422");
+        original.setAttribute("url.full", "https://private-host/predict?private=canary");
+        original.setStatus(StatusCode.ERROR);
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("POST /predict", span.getName());
+        assertEquals(
+                422L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("http.status_code")));
         assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
         provider.close();

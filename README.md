@@ -156,9 +156,11 @@ exception text are not included.
 Assessment traces add fixed spans for patient lookup, assessment persistence,
 and report sending. The `disease_prediction_backend_stage_duration` histogram
 and `disease_prediction_backend_stage_failures_total` counter use the same six
-fixed stage names; their only label is `stage`. The AI call has its own client
-span, while the HTTP request metric remains the per-endpoint latency view. No
-patient or clinical values are stage attributes or metric labels.
+fixed stage names; their only label is `stage`. Recognized 4xx outcomes are not
+stage failures; 5xx and unclassified exceptions are. The AI call has its own
+client span with its safe route and upstream status, while the HTTP request
+metric remains the per-endpoint latency view. No patient or clinical values are
+stage attributes or metric labels.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is

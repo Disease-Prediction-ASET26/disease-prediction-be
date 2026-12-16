@@ -17,6 +17,7 @@ import com.diseaseprediction.domain.enums.AccessAction;
 import com.diseaseprediction.domain.enums.ResourceType;
 import com.diseaseprediction.exception.ApiProblemException;
 import com.diseaseprediction.exception.InvalidAssessmentRequestException;
+import com.diseaseprediction.observability.TelemetryFailureClassifier;
 import com.diseaseprediction.security.access.AuditedAccess;
 import com.diseaseprediction.security.access.OwnedResource;
 import com.diseaseprediction.security.access.RequiresActiveConsent;
@@ -380,11 +381,13 @@ public class AssessmentApiService {
             }
             return timer.record(operation::get);
         } catch (RuntimeException | Error failure) {
-            if (failureCounter != null) {
-                failureCounter.increment();
-            }
-            if (span != null) {
-                span.error(failure);
+            if (TelemetryFailureClassifier.isOperationalFailure(failure)) {
+                if (failureCounter != null) {
+                    failureCounter.increment();
+                }
+                if (span != null) {
+                    span.error(failure);
+                }
             }
             throw failure;
         } finally {
