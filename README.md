@@ -151,17 +151,18 @@ HMAC-SHA256 pseudonym, using a domain-separated key derived from
 logged. The pseudonym is not added to metrics and changes if
 `DATA_ENCRYPTION_KEY` changes. Keep request bodies and personal data out of
 logs and any new instrumentation.
-The console log correlation pattern renders trace and span IDs plus the actor
-pseudonym, so Grafana can link sampled request logs to a trace and correlate
-requests from the same account. Unsampled traces may not be retained.
+The console log correlation pattern renders trace and span IDs so Grafana can
+link sampled request logs to a trace. It includes a validated `actor_id` only
+for authenticated requests, using a keyed pseudonym; anonymous requests do not
+emit an empty or redacted actor field. Unsampled traces may not be retained.
 Each completed HTTP request logs only its allowlisted method and route template,
 numeric response status, and elapsed milliseconds. If Spring Security rejects
 a request before MVC selects a handler, the filter matches its path only against
-the same finite route templates and never logs path values. Unknown methods or
-routes are logged as `unknown`. A validated actor pseudonym appears in the log
-correlation fields after authentication. Expected 4xx responses log at INFO;
-5xx responses log at ERROR. A 5xx with a captured exception adds its bounded
-exception class and first application class and line with the fixed category
+the same finite route templates and never logs path values. Unknown methods are
+logged as `unknown`; unapproved routes use `/unmatched`. A validated actor
+pseudonym appears as `actor_id` in the correlation prefix after authentication.
+Expected 4xx responses log at INFO; 5xx responses log at ERROR. A 5xx with a captured
+exception adds its bounded exception class and first application class and line with the fixed category
 `request_exception`; a 5xx without one uses `handled_server_error`. These logs
 never include exception messages, stacks, filesystem paths, request URLs, query
 strings, headers, or bodies. Successful report and follow-up lifecycle checks
@@ -179,27 +180,33 @@ HTTP server metrics use the same reviewed route templates for their `uri` label,
 including requests that security rejects before MVC mapping. Unapproved paths use
 `UNKNOWN` and never add request path values to metric labels.
 
-Authenticated clients may report `POST /api/telemetry/client-errors`. Its exact
-JSON object contains only `kind`, `error_type`, and `route_group`, each from the
-enum values in `src/main/resources/openapi/telemetry-api.yaml`; extra fields and
-unknown values receive an empty 400 response. Accepted reports return 204. The
-backend logs only those enum values and a validated actor pseudonym when
-available. Uncaught React errors, browser errors, and unhandled rejections log at
-ERROR; errors caught by a React boundary log at WARN; recoverable React errors
-log at INFO. Its `disease_prediction_client_errors_total` counter uses only the
-`kind` and `route_group` labels, with at most 25 combinations. It does not record
-messages, stacks, URLs, request bodies, or tokens.
+Authenticated clients may report `POST /api/telemetry/client-errors`. Existing
+reports use exactly `kind`, `error_type`, and `route_group`. API response errors
+use exactly those fields plus `failed_trace_id`, which must be a nonzero,
+lowercase 32-character trace ID; their `error_type` is `UNKNOWN`. Other extra
+fields, misplaced trace IDs, and unknown values receive an empty 400 response.
+Accepted reports return 204. The backend logs only the fixed enum values, a
+validated actor pseudonym when available, and the API error's validated
+`failed_trace_id`. This ID links the browser report to the failed request log;
+the telemetry submission has its own trace. Uncaught React errors, browser
+errors, unhandled rejections, and API response errors log at ERROR; errors
+caught by a React boundary log at WARN; recoverable React errors log at INFO.
+The `disease_prediction_client_errors_total` counter uses only the `kind` and
+`route_group` labels, with at most 42 combinations. Route groups are `PUBLIC`,
+`ONBOARDING`, `ACCOUNT`, `PATIENT`, `DOCTOR`, `ADMIN`, and `UNKNOWN`. It does not
+record messages, stacks, URLs, request bodies, or tokens.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
 set to a more verbose level. Selected embedded Tomcat failure records and
 Spring MVC's default exception-resolver records are replaced with a fixed
-diagnostic. When available, that diagnostic includes only the exception type
-and the first application class and line. It copies only valid current trace
-and span IDs into the replacement record, then restores the caller's logging
-context. Tomcat may log a failure after the request trace has closed, so that
-replacement may have no trace ID. The original message, exception, and causes
-are discarded.
+diagnostic. When available, that diagnostic includes a bounded logger family,
+canonical method, route and status, plus the exception type and first safe
+application class and line. It copies only valid current trace/span IDs and a
+validated actor pseudonym into the replacement record, then restores the
+caller's logging context. Tomcat may log a failure after the request trace has
+closed, so that replacement may have no trace ID. The original message,
+exception, and causes are discarded.
 Access-audit and bootstrap-invitation failures use the same safe details.
 
 This protection sanitizes Tomcat/container and Spring Web `WARN`/`ERROR` records,

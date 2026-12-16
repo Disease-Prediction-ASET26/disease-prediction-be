@@ -41,6 +41,10 @@ components:
       bearerFormat: JWT
   schemas:
     ClientErrorTelemetryRequest:
+      oneOf:
+        - $ref: '#/components/schemas/LegacyClientErrorTelemetryRequest'
+        - $ref: '#/components/schemas/ApiServerErrorTelemetryRequest'
+    LegacyClientErrorTelemetryRequest:
       type: object
       additionalProperties: false
       required:
@@ -73,7 +77,40 @@ components:
           type: string
           enum:
             - PUBLIC
+            - ONBOARDING
+            - ACCOUNT
             - PATIENT
             - DOCTOR
             - ADMIN
             - UNKNOWN
+    ApiServerErrorTelemetryRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - error_type
+        - route_group
+        - failed_trace_id
+      properties:
+        kind:
+          type: string
+          enum:
+            - api_server_error
+        error_type:
+          type: string
+          enum:
+            - UNKNOWN
+        route_group:
+          type: string
+          enum:
+            - PUBLIC
+            - ONBOARDING
+            - ACCOUNT
+            - PATIENT
+            - DOCTOR
+            - ADMIN
+            - UNKNOWN
+        failed_trace_id:
+          type: string
+          pattern: '^(?!0{32}$)[0-9a-f]{32}$'
+          description: The W3C trace ID of the failed API request. It is logged for correlation and is not a metric label.

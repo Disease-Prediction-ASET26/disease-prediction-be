@@ -179,6 +179,7 @@ class RequestCompletionLoggingFilterTest {
                                                         + "status=503 duration_ms=\\d+ "
                                                         + "error_category=handled_server_error")
                                         .doesNotContain(SECRET)
+                                        .doesNotContain("actor_id=")
                                         .doesNotContain("error_type=")
                                         .doesNotContain("error_location=");
                                 assertThat(event.getThrowableProxy()).isNull();
@@ -209,7 +210,7 @@ class RequestCompletionLoggingFilterTest {
                                 assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
                                         .matches(
-                                                "Request completed method=unknown route=unknown status=401 duration_ms=\\d+")
+                                                "Request completed method=unknown route=/unmatched status=401 duration_ms=\\d+")
                                         .doesNotContain(SECRET)
                                         .doesNotContain(SUBJECT);
                                 assertThat(event.getMDCPropertyMap())
@@ -241,6 +242,7 @@ class RequestCompletionLoggingFilterTest {
                                         .matches(
                                                 "Request completed method=GET route=/api/assessments/\\{assessmentId} status=401 duration_ms=\\d+")
                                         .doesNotContain(SUBJECT)
+                                        .doesNotContain("actor_id=")
                                         .doesNotContain("private@example.invalid");
                             });
         } finally {
@@ -290,8 +292,9 @@ class RequestCompletionLoggingFilterTest {
                                                         20_000_000L);
                                                 ((HttpServletResponse) servletResponse)
                                                         .setStatus(503);
-                                                throw new IllegalStateException(
-                                                        "private exception " + SECRET);
+                                                throw new jakarta.servlet.ServletException(
+                                                        "private exception " + SECRET,
+                                                        new IOException("private cause " + SECRET));
                                             }))
                     .hasMessage("private exception " + SECRET);
 
@@ -333,7 +336,7 @@ class RequestCompletionLoggingFilterTest {
                                     .get(
                                             io.opentelemetry.api.common.AttributeKey.stringKey(
                                                     "exception.type")))
-                    .isEqualTo("IllegalStateException");
+                    .isEqualTo("IOException");
             assertThat(
                             span.getAttributes()
                                     .get(
@@ -348,6 +351,61 @@ class RequestCompletionLoggingFilterTest {
                     .doesNotContain("Authorization")
                     .doesNotContain("private exception");
         } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    void usesFixedUnmatchedRouteForUnknownRequestsInLogsAndSpans() throws Exception {
+        List<SpanData> exported = new CopyOnWriteArrayList<>();
+        SpanExporter capture = new CapturingExporter(exported);
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .setSampler(Sampler.alwaysOn())
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(capture, "development")))
+                        .build();
+        OpenTelemetry openTelemetry =
+                OpenTelemetrySdk.builder().setTracerProvider(provider).build();
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(openTelemetry);
+        Logger logger = logger();
+        Events events = attach(logger);
+        MockHttpServletRequest request =
+                request("GET", "/private-canary/person@example.invalid?query=" + SECRET);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(404);
+
+        try {
+            tracedFilter.doFilter(request, response, (servletRequest, servletResponse) -> {});
+
+            assertThat(events.records)
+                    .singleElement()
+                    .satisfies(
+                            event ->
+                                    assertThat(event.getFormattedMessage())
+                                            .matches(
+                                                    "Request completed method=GET route=/unmatched "
+                                                            + "status=404 duration_ms=\\d+")
+                                            .doesNotContain("private-canary")
+                                            .doesNotContain("person@example.invalid")
+                                            .doesNotContain(SECRET));
+            assertThat(exported).hasSize(1);
+            SpanData span = exported.getFirst();
+            assertThat(span.getName()).isEqualTo("GET /unmatched");
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.stringKey(
+                                                    "http.route")))
+                    .isEqualTo(SafeHttpRoutes.UNMATCHED_ROUTE);
+            assertThat(span.getAttributes().toString())
+                    .doesNotContain("private-canary")
+                    .doesNotContain("person@example.invalid")
+                    .doesNotContain(SECRET);
+        } finally {
+            detach(logger, events);
             provider.close();
         }
     }
@@ -415,7 +473,7 @@ class RequestCompletionLoggingFilterTest {
     }
 
     @Test
-    void recordsTheRootCauseOnTheServerSpanButRethrowsTheServletWrapper() throws Exception {
+    void annotatesWithTheRootCauseAndRethrowsTheServletWrapper() throws Exception {
         io.micrometer.tracing.Span observationSpan = mock(io.micrometer.tracing.Span.class);
         when(observationSpan.isNoop()).thenReturn(false);
         RequestCompletionLoggingFilter tracedFilter =
@@ -449,6 +507,13 @@ class RequestCompletionLoggingFilterTest {
                 .isSameAs(wrapper);
 
         verify(observationSpan).error(cause);
+        org.mockito.ArgumentCaptor<String> location =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(observationSpan)
+                .tag(org.mockito.ArgumentMatchers.eq("exception.location"), location.capture());
+        assertThat(location.getValue())
+                .matches(
+                        "com\\.diseaseprediction\\.observability\\.RequestCompletionLoggingFilterTest:[1-9][0-9]*");
         verify(observationSpan).tag("status", 500L);
     }
 

@@ -18,12 +18,18 @@ class BootstrapAdminInitializerTest {
     void invitationFailureDoesNotStopStartupOrLogItsMessage(CapturedOutput output) {
         InvitationService service = mock(InvitationService.class);
         String email = "private-canary@example.test";
-        doThrow(
-                        new IllegalStateException(
-                                "bootstrap-outer-canary",
-                                new RuntimeException("bootstrap-cause-canary")))
-                .when(service)
-                .issueBootstrapInvitation(email);
+        RuntimeException cause = new RuntimeException("bootstrap-cause-canary");
+        cause.setStackTrace(new StackTraceElement[0]);
+        IllegalStateException failure = new IllegalStateException("bootstrap-outer-canary", cause);
+        failure.setStackTrace(
+                new StackTraceElement[] {
+                    new StackTraceElement(
+                            "com.diseaseprediction.service.invitation.InvitationService",
+                            "issueBootstrapInvitation",
+                            "InvitationService.java",
+                            278)
+                });
+        doThrow(failure).when(service).issueBootstrapInvitation(email);
         BootstrapAdminInitializer initializer =
                 new BootstrapAdminInitializer(
                         service,

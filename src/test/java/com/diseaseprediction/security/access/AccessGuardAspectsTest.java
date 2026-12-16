@@ -233,11 +233,18 @@ class AccessGuardAspectsTest {
 
     @Test
     void anAuditFailureDoesNotChangeTheResult(CapturedOutput output) {
-        doThrow(
-                        new IllegalStateException(
-                                "audit-outer-canary", new RuntimeException("audit-cause-canary")))
-                .when(auditTrail)
-                .record(any(), any(), any(), any(), any());
+        RuntimeException cause = new RuntimeException("audit-cause-canary");
+        cause.setStackTrace(new StackTraceElement[0]);
+        IllegalStateException failure = new IllegalStateException("audit-outer-canary", cause);
+        failure.setStackTrace(
+                new StackTraceElement[] {
+                    new StackTraceElement(
+                            "com.diseaseprediction.security.access.AuditTrail",
+                            "record",
+                            "AuditTrail.java",
+                            49)
+                });
+        doThrow(failure).when(auditTrail).record(any(), any(), any(), any(), any());
 
         assertThat(target.assess()).isEqualTo("result");
         assertThat(output.getAll())

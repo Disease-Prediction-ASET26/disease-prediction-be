@@ -245,7 +245,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                                 status,
                                 durationMillis,
                                 SafeExceptionDetails.type(diagnostic),
-                                SafeExceptionDetails.location(diagnostic));
+                                SafeExceptionDetails.location(failure));
                     }
                 } else {
                     LOG.info(
@@ -271,7 +271,6 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 int status,
                 String actor,
                 Throwable failure) {
-            failure = rootCause(failure);
             boolean knownMethod = SafeHttpRoutes.METHODS.contains(method);
             boolean knownRoute = SafeHttpRoutes.SERVER_ROUTES.contains(route);
             String spanName =
@@ -319,7 +318,13 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 span.setStatus(StatusCode.UNSET);
             }
             if (requestSpan.owned() && failure != null) {
-                span.recordException(failure);
+                if (status >= 500) {
+                    String location = SafeExceptionDetails.location(failure);
+                    if (!"unknown".equals(location)) {
+                        span.setAttribute("exception.location", location);
+                    }
+                }
+                span.recordException(rootCause(failure));
             }
             if (requestSpan.owned()) {
                 span.end();
@@ -363,7 +368,13 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             }
             span.name(spanName);
             if (failure != null) {
-                span.error(failure);
+                span.error(rootCause(failure));
+                if (status >= 500) {
+                    String location = SafeExceptionDetails.location(failure);
+                    if (!"unknown".equals(location)) {
+                        span.tag("exception.location", location);
+                    }
+                }
             }
         }
 
@@ -382,7 +393,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 return value;
             }
             String canonicalRoute = SafeHttpRoutes.canonicalServerRoute(requestUri);
-            return canonicalRoute == null ? "unknown" : canonicalRoute;
+            return canonicalRoute == null ? SafeHttpRoutes.UNMATCHED_ROUTE : canonicalRoute;
         }
 
         private static int safeStatus(int status) {

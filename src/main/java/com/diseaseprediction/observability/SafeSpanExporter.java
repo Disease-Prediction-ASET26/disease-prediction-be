@@ -35,7 +35,7 @@ final class SafeSpanExporter implements SpanExporter {
                 Resource.create(
                         Attributes.of(
                                 AttributeKey.stringKey("service.name"),
-                                "disease-prediction-be",
+                                "backend",
                                 AttributeKey.stringKey("deployment.environment.name"),
                                 ENVIRONMENTS.contains(environment) ? environment : "unknown"));
     }
@@ -348,6 +348,10 @@ final class SafeSpanExporter implements SpanExporter {
             if (source.getStatus().getStatusCode() != StatusCode.ERROR
                     && (status == null || status < 500)) {
                 return null;
+            }
+            String recordedLocation = source.getAttributes().get(SAFE_EXCEPTION_LOCATION);
+            if (SafeExceptionDetails.isSafeLocation(recordedLocation)) {
+                return recordedLocation;
             }
             for (EventData event : source.getEvents()) {
                 if (!"exception".equals(event.getName())) {
