@@ -25,6 +25,7 @@ import com.diseaseprediction.service.assessment.AssessmentSnapshots.FollowUpStat
 import com.diseaseprediction.service.prediction.PredictionClient;
 import com.diseaseprediction.service.profile.ProfileService;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.tracing.Span;
@@ -68,6 +69,7 @@ import java.util.function.Supplier;
 public class AssessmentApiService {
 
     private static final String STAGE_METRIC = "disease_prediction_backend_stage_duration";
+    private static final String STAGE_FAILURE_METRIC = "disease_prediction_backend_stage_failures";
     private static final Set<String> STAGES =
             Set.of(
                     "profile.lookup",
@@ -93,6 +95,7 @@ public class AssessmentApiService {
     private final AssessmentSnapshots snapshots;
     private final Tracer tracer;
     private final Map<String, Timer> stageTimers;
+    private final Map<String, Counter> stageFailureCounters;
 
     @Autowired
     public AssessmentApiService(
@@ -123,6 +126,19 @@ public class AssessmentApiService {
                                                                 .tag("stage", stage)
                                                                 .serviceLevelObjectives(
                                                                         STAGE_BUCKETS)
+                                                                .register(meterRegistry)));
+        this.stageFailureCounters =
+                meterRegistry == null
+                        ? Map.of()
+                        : STAGES.stream()
+                                .collect(
+                                        java.util.stream.Collectors.toUnmodifiableMap(
+                                                stage -> stage,
+                                                stage ->
+                                                        Counter.builder(STAGE_FAILURE_METRIC)
+                                                                .description(
+                                                                        "Backend assessment stage failures")
+                                                                .tag("stage", stage)
                                                                 .register(meterRegistry)));
     }
 
@@ -354,6 +370,7 @@ public class AssessmentApiService {
             throw new IllegalArgumentException("Unknown assessment telemetry stage");
         }
         Timer timer = stageTimers.get(stage);
+        Counter failureCounter = stageFailureCounters.get(stage);
         Span span =
                 tracer == null ? null : tracer.spanBuilder().name("assessment." + stage).start();
         try (io.micrometer.tracing.Tracer.SpanInScope ignored =
@@ -363,6 +380,9 @@ public class AssessmentApiService {
             }
             return timer.record(operation::get);
         } catch (RuntimeException | Error failure) {
+            if (failureCounter != null) {
+                failureCounter.increment();
+            }
             if (span != null) {
                 span.error(failure);
             }

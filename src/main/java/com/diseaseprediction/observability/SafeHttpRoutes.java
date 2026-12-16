@@ -40,4 +40,34 @@ final class SafeHttpRoutes {
                     "assessment.report.send");
 
     private SafeHttpRoutes() {}
+
+    static String canonicalServerRoute(String requestUri) {
+        if (requestUri == null || !requestUri.startsWith("/")) {
+            return null;
+        }
+        if (SERVER_ROUTES.contains(requestUri)) {
+            return requestUri;
+        }
+
+        String[] requestSegments = requestUri.split("/", -1);
+        for (String route : SERVER_ROUTES) {
+            String[] routeSegments = route.split("/", -1);
+            if (requestSegments.length != routeSegments.length) {
+                continue;
+            }
+            boolean matches = true;
+            for (int index = 0; index < routeSegments.length; index++) {
+                String routeSegment = routeSegments[index];
+                if (routeSegment.startsWith("{") && routeSegment.endsWith("}")) {
+                    matches &= !requestSegments[index].isEmpty();
+                } else {
+                    matches &= routeSegment.equals(requestSegments[index]);
+                }
+            }
+            if (matches) {
+                return route;
+            }
+        }
+        return null;
+    }
 }

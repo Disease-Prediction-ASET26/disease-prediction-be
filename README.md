@@ -145,18 +145,20 @@ The console log correlation pattern renders trace and span IDs plus the actor
 pseudonym, so Grafana can link sampled request logs to a trace and correlate
 requests from the same account. Unsampled traces may not be retained.
 Each completed HTTP request logs only its allowlisted method and route template,
-numeric response status, and elapsed milliseconds. Unknown methods or routes
-are logged as `unknown`. A validated actor pseudonym appears in the log
+numeric response status, and elapsed milliseconds. If Spring Security rejects
+a request before MVC selects a handler, the filter matches its path only against
+the same finite route templates and never logs path values. Unknown methods or
+routes are logged as `unknown`. A validated actor pseudonym appears in the log
 correlation fields after authentication. Expected 4xx responses log at INFO;
 5xx responses log at ERROR. Request URLs, query strings, headers, bodies, and
 exception text are not included.
 
 Assessment traces add fixed spans for patient lookup, assessment persistence,
 and report sending. The `disease_prediction_backend_stage_duration` histogram
-uses the same six fixed stage names; its only label is `stage`. The AI call has
-its own client span, while the HTTP request metric remains the per-endpoint
-latency view. No patient or clinical values are stage attributes or metric
-labels.
+and `disease_prediction_backend_stage_failures_total` counter use the same six
+fixed stage names; their only label is `stage`. The AI call has its own client
+span, while the HTTP request metric remains the per-endpoint latency view. No
+patient or clinical values are stage attributes or metric labels.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
@@ -170,12 +172,12 @@ replacement may have no trace ID. The original message, exception, and causes
 are discarded.
 Access-audit and bootstrap-invitation failures use the same safe details.
 
-This protection covers the named loggers in the [request log filter](src/main/java/com/diseaseprediction/observability/SafeTomcatLogFilter.java), not
-all application, library, SQL, authentication, or access logs. Do not log
-request data in those paths or enable verbose logging for them. Spring MVC's
-interceptor cleanup and response-status resolver failure loggers are not
-covered; review their logging before adding interceptors or changing exception
-handling. The application
+This protection sanitizes Tomcat/container and Spring Web `WARN`/`ERROR` records,
+along with fixed request-bearing resolver categories, before appenders see them.
+It drops `TRACE`/`DEBUG` records from those framework packages. It does not
+cover all application, library, SQL, authentication, or access logs. Do not log
+request data in those paths or enable verbose logging for them. Review logging
+when adding interceptors or changing exception handling. The application
 checks at startup that Logback is active and Java Util Logging (JUL) routes through
 the SLF4J bridge. It rejects custom JUL configuration files, configuration classes,
 and log managers. Modifying the JDK's default JUL configuration, adding handlers

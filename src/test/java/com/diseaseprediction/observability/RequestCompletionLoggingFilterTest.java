@@ -160,6 +160,34 @@ class RequestCompletionLoggingFilterTest {
         }
     }
 
+    @Test
+    void retainsCanonicalEndpointWhenSecurityRejectsBeforeMvcMapping() throws Exception {
+        Logger logger = logger();
+        Events events = attach(logger);
+        MockHttpServletRequest request =
+                request("GET", "/api/assessments/" + SUBJECT + "?email=private@example.invalid");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.setStatus(401);
+
+        try {
+            filter.doFilter(request, response, (servletRequest, servletResponse) -> {});
+
+            assertThat(events.records)
+                    .singleElement()
+                    .satisfies(
+                            event -> {
+                                assertThat(event.getLevel()).isEqualTo(Level.INFO);
+                                assertThat(event.getFormattedMessage())
+                                        .matches(
+                                                "Request completed method=GET route=/api/assessments/\\{assessmentId} status=401 duration_ms=\\d+")
+                                        .doesNotContain(SUBJECT)
+                                        .doesNotContain("private@example.invalid");
+                            });
+        } finally {
+            detach(logger, events);
+        }
+    }
+
     private static MockHttpServletRequest request(String method, String uri) {
         return new MockHttpServletRequest(method, uri);
     }

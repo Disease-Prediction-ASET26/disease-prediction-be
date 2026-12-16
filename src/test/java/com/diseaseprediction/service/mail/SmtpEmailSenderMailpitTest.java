@@ -81,7 +81,7 @@ class SmtpEmailSenderMailpitTest {
     }
 
     @Test
-    void anUnreachableServerIsReportedWithoutLoggingMessageContent(CapturedOutput output) {
+    void anUnreachableServerIsReportedWithoutDuplicateOrPrivateLogs(CapturedOutput output) {
         SmtpEmailSender sender =
                 new SmtpEmailSender(
                         mailSender(closedPort()),
@@ -99,7 +99,7 @@ class SmtpEmailSenderMailpitTest {
                 .hasMessageNotContaining("invitation-token-canary");
 
         assertThat(output)
-                .contains("Email delivery failed type=MailSendException")
+                .doesNotContain("Email delivery failed")
                 .doesNotContain("recipient-canary")
                 .doesNotContain("subject-canary")
                 .doesNotContain("body-canary")

@@ -105,7 +105,9 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
 
             String method = safeMethod(request.getMethod());
             String route =
-                    safeRoute(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+                    safeRoute(
+                            request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE),
+                            request.getRequestURI());
             int status = safeStatus(response.getStatus());
             if (failed && status < 500) {
                 status = 500;
@@ -158,10 +160,12 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             return method != null && SafeHttpRoutes.METHODS.contains(method) ? method : "unknown";
         }
 
-        private static String safeRoute(Object route) {
-            return route instanceof String value && SafeHttpRoutes.SERVER_ROUTES.contains(value)
-                    ? value
-                    : "unknown";
+        private static String safeRoute(Object route, String requestUri) {
+            if (route instanceof String value && SafeHttpRoutes.SERVER_ROUTES.contains(value)) {
+                return value;
+            }
+            String canonicalRoute = SafeHttpRoutes.canonicalServerRoute(requestUri);
+            return canonicalRoute == null ? "unknown" : canonicalRoute;
         }
 
         private static int safeStatus(int status) {
