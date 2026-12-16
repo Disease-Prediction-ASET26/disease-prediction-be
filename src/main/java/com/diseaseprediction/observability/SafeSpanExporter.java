@@ -82,6 +82,8 @@ final class SafeSpanExporter implements SpanExporter {
                 AttributeKey.stringKey("enduser.pseudo.id");
         private static final AttributeKey<String> SAFE_EXCEPTION_TYPE =
                 AttributeKey.stringKey("exception.type");
+        private static final AttributeKey<String> SAFE_ERROR_TYPE =
+                AttributeKey.stringKey("error.type");
         private static final AttributeKey<String> EXCEPTION_TYPE =
                 AttributeKey.stringKey("exception.type");
         private static final AttributeKey<String> SAFE_EXCEPTION_LOCATION =
@@ -282,11 +284,34 @@ final class SafeSpanExporter implements SpanExporter {
             if (exceptionType != null) {
                 safe.put(SAFE_EXCEPTION_TYPE, exceptionType);
             }
+            String errorType = safeErrorType();
+            if (errorType != null) {
+                safe.put(SAFE_ERROR_TYPE, errorType);
+            }
             String exceptionLocation = safeExceptionLocation();
             if (exceptionLocation != null) {
                 safe.put(SAFE_EXCEPTION_LOCATION, exceptionLocation);
             }
             return safe.build();
+        }
+
+        private String safeErrorType() {
+            Long status = safeStatus();
+            if (status != null) {
+                if (source.getKind() == SpanKind.CLIENT && status >= 400) {
+                    return Long.toString(status);
+                }
+                if (source.getKind() == SpanKind.SERVER && status >= 500) {
+                    return Long.toString(status);
+                }
+                if (source.getKind() == SpanKind.SERVER && status >= 400) {
+                    return null;
+                }
+            }
+            if (source.getStatus().getStatusCode() == StatusCode.ERROR) {
+                return safeExceptionType();
+            }
+            return null;
         }
 
         private String safeExceptionType() {

@@ -232,6 +232,7 @@ class TracePropagationIntegrationTest {
                             "http.request.method",
                             "http.response.status_code",
                             "enduser.pseudo.id",
+                            "error.type",
                             "exception.type",
                             "exception.location"),
                     span.getAttributesList().stream()
@@ -239,6 +240,7 @@ class TracePropagationIntegrationTest {
                             .collect(java.util.stream.Collectors.toSet()));
             assertEquals("GET", stringAttribute(span, "http.request.method"));
             assertEquals(500L, longAttribute(span, "http.response.status_code"));
+            assertEquals("500", stringAttribute(span, "error.type"));
             assertEquals("SyntheticFailure", stringAttribute(span, "exception.type"));
             assertTrue(
                     stringAttribute(span, "exception.location")

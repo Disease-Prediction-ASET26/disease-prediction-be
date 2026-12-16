@@ -44,6 +44,7 @@ class SafeSpanExporterTest {
         original.setAttribute("http.target", "/api/assessments/private-canary-id?private=canary");
         original.setAttribute("db.statement", "SELECT private-canary");
         original.setAttribute("private.attribute", "private-canary");
+        original.setAttribute("error.type", "private-canary-error-type");
         original.setAttribute("http.response.status_code", 500L);
         original.recordException(new RuntimeException("private-canary-exception"));
         original.setStatus(StatusCode.ERROR, "private-canary-error");
@@ -62,6 +63,7 @@ class SafeSpanExporterTest {
                 "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
         assertEquals(
                 500L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertEquals("500", span.getAttributes().get(AttributeKey.stringKey("error.type")));
         assertEquals(
                 "/api/assessments/{assessmentId}",
                 span.getAttributes().get(AttributeKey.stringKey("http.route")));
@@ -189,13 +191,15 @@ class SafeSpanExporterTest {
 
         SpanData span = destination.spans.getFirst();
         assertEquals(
-                Set.of("exception.type"),
+                Set.of("error.type", "exception.type"),
                 span.getAttributes().asMap().keySet().stream()
                         .map(AttributeKey::getKey)
                         .collect(java.util.stream.Collectors.toSet()));
         assertEquals(
                 "SyntheticFailure",
                 span.getAttributes().get(AttributeKey.stringKey("exception.type")));
+        assertEquals(
+                "SyntheticFailure", span.getAttributes().get(AttributeKey.stringKey("error.type")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
         assertTrue(span.getEvents().isEmpty());
         assertEquals("", span.getStatus().getDescription());
@@ -229,13 +233,15 @@ class SafeSpanExporterTest {
 
         SpanData span = destination.spans.getFirst();
         assertEquals(
-                Set.of("exception.type", "exception.location"),
+                Set.of("error.type", "exception.type", "exception.location"),
                 span.getAttributes().asMap().keySet().stream()
                         .map(AttributeKey::getKey)
                         .collect(java.util.stream.Collectors.toSet()));
         assertEquals(
                 "SyntheticFailure",
                 span.getAttributes().get(AttributeKey.stringKey("exception.type")));
+        assertEquals(
+                "SyntheticFailure", span.getAttributes().get(AttributeKey.stringKey("error.type")));
         assertEquals(
                 "com.diseaseprediction.service.AssessmentApiService:157",
                 span.getAttributes().get(AttributeKey.stringKey("exception.location")));
@@ -266,11 +272,13 @@ class SafeSpanExporterTest {
                 "exception",
                 io.opentelemetry.api.common.Attributes.of(
                         AttributeKey.stringKey("exception.type"), "RuntimeException private"));
+        malformed.setAttribute("error.type", "private-canary-error-type");
         malformed.setStatus(StatusCode.ERROR);
         malformed.end();
 
         assertTrue(destination.spans.get(0).getAttributes().isEmpty());
         assertTrue(destination.spans.get(1).getAttributes().isEmpty());
+        assertFalse(destination.spans.get(1).getAttributes().toString().contains("private-canary"));
         provider.close();
     }
 
@@ -545,8 +553,73 @@ class SafeSpanExporterTest {
         assertEquals("POST /predict", span.getName());
         assertEquals(
                 422L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertEquals("422", span.getAttributes().get(AttributeKey.stringKey("error.type")));
         assertNull(span.getAttributes().get(AttributeKey.stringKey("http.status_code")));
         assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void emitsOnlyServerErrorsAndUsesTheResponseStatusAsErrorType() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+
+        Span serverClientResponse =
+                provider.get("test").spanBuilder("client").setSpanKind(SpanKind.SERVER).startSpan();
+        serverClientResponse.setAttribute("http.response.status_code", 400L);
+        serverClientResponse.setStatus(StatusCode.UNSET);
+        serverClientResponse.end();
+
+        Span serverError =
+                provider.get("test").spanBuilder("server").setSpanKind(SpanKind.SERVER).startSpan();
+        serverError.setAttribute("http.response.status_code", 503L);
+        serverError.setStatus(StatusCode.ERROR);
+        serverError.end();
+
+        assertNull(
+                destination.spans.get(0).getAttributes().get(AttributeKey.stringKey("error.type")));
+        assertEquals(
+                "503",
+                destination.spans.get(1).getAttributes().get(AttributeKey.stringKey("error.type")));
+        provider.close();
+    }
+
+    @Test
+    void usesOnlyTheSafeExceptionClassForTransportFailuresWithoutAnHttpStatus() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("prediction.client")
+                        .setSpanKind(SpanKind.CLIENT)
+                        .startSpan();
+        original.addEvent(
+                "exception",
+                io.opentelemetry.api.common.Attributes.of(
+                        AttributeKey.stringKey("exception.type"),
+                        "java.net.ConnectException",
+                        AttributeKey.stringKey("exception.message"),
+                        "private-canary-host refused connection"));
+        original.setStatus(StatusCode.ERROR, "private-canary-status-description");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals(
+                "ConnectException", span.getAttributes().get(AttributeKey.stringKey("error.type")));
+        assertEquals(
+                "ConnectException",
+                span.getAttributes().get(AttributeKey.stringKey("exception.type")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
         provider.close();
     }
