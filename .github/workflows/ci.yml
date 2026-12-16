@@ -317,7 +317,7 @@ jobs:
     - integration-test
     - sonarqube
     - owasp
-    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@a65b68afb7c633b7fa814d12be4ac4b88081429a # automatic SemVer publisher
+    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@f898a6128273ef66230854975c30139d052cc9e7 # SemVer publisher with optional Docker Hub authentication
     permissions:
       contents: read
       packages: write
