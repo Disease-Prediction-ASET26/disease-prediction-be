@@ -28,6 +28,7 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.AfterEach;
@@ -372,6 +373,44 @@ class RequestCompletionLoggingFilterTest {
         assertThat(exported).hasSize(1);
         assertThat(exported.getFirst().getKind()).isEqualTo(SpanKind.INTERNAL);
         assertThat(exported.getFirst().getName()).isEqualTo("operation");
+    }
+
+    @Test
+    void recordsTheRootCauseOnTheServerSpanButRethrowsTheServletWrapper() throws Exception {
+        io.micrometer.tracing.Span observationSpan = mock(io.micrometer.tracing.Span.class);
+        when(observationSpan.isNoop()).thenReturn(false);
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(OpenTelemetry.noop());
+        MockHttpServletRequest request = request("GET", "/api/assessments");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/assessments");
+        var observation =
+                new org.springframework.http.server.observation.ServerRequestObservationContext(
+                        request, response);
+        var tracingContext =
+                observation.computeIfAbsent(
+                        TracingObservationHandler.TracingContext.class,
+                        ignored -> new TracingObservationHandler.TracingContext());
+        tracingContext.setSpan(observationSpan);
+        request.setAttribute(
+                org.springframework.web.filter.ServerHttpObservationFilter
+                        .CURRENT_OBSERVATION_CONTEXT_ATTRIBUTE,
+                observation);
+        RuntimeException cause = new IllegalStateException("private failure detail");
+        ServletException wrapper = new ServletException("private wrapper detail", cause);
+
+        assertThatThrownBy(
+                        () ->
+                                tracedFilter.doFilter(
+                                        request,
+                                        response,
+                                        (servletRequest, servletResponse) -> {
+                                            throw wrapper;
+                                        }))
+                .isSameAs(wrapper);
+
+        verify(observationSpan).error(cause);
+        verify(observationSpan).tag("status", 500L);
     }
 
     private static MockHttpServletRequest request(String method, String uri) {

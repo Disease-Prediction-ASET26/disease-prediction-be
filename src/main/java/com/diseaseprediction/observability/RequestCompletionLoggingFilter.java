@@ -256,6 +256,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 int status,
                 String actor,
                 Throwable failure) {
+            failure = rootCause(failure);
             boolean knownMethod = SafeHttpRoutes.METHODS.contains(method);
             boolean knownRoute = SafeHttpRoutes.SERVER_ROUTES.contains(route);
             String spanName =
@@ -308,6 +309,18 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             if (requestSpan.owned()) {
                 span.end();
             }
+        }
+
+        private static Throwable rootCause(Throwable failure) {
+            Throwable root = failure;
+            for (int depth = 0; root != null && depth < 16; depth++) {
+                Throwable cause = root.getCause();
+                if (cause == null || cause == root) {
+                    break;
+                }
+                root = cause;
+            }
+            return root;
         }
 
         private static void annotateObservationSpan(
