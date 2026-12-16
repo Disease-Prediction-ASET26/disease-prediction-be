@@ -188,7 +188,9 @@ backend logs only those enum values and a validated actor pseudonym when
 available. Uncaught React errors, browser errors, and unhandled rejections log at
 ERROR; errors caught by a React boundary log at WARN; recoverable React errors
 log at INFO. Its `disease_prediction_client_errors_total` counter uses only the
-`kind` and `route_group` labels, with at most 25 combinations. It does not record
+`kind` and `route_group` labels, with at most 35 combinations. Route groups are
+`PUBLIC`, `ONBOARDING`, `ACCOUNT`, `PATIENT`, `DOCTOR`, `ADMIN`, and `UNKNOWN`.
+It does not record
 messages, stacks, URLs, request bodies, or tokens.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and

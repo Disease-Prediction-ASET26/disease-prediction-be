@@ -73,6 +73,8 @@ components:
           type: string
           enum:
             - PUBLIC
+            - ONBOARDING
+            - ACCOUNT
             - PATIENT
             - DOCTOR
             - ADMIN

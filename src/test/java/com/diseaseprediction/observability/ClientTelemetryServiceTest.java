@@ -20,6 +20,25 @@ import java.util.Map;
 class ClientTelemetryServiceTest {
 
     @Test
+    void acceptsNewBoundedRouteGroups() throws Exception {
+        ClientTelemetryService service = new ClientTelemetryService(new SimpleMeterRegistry());
+        JsonMapper json = JsonMapper.builder().build();
+
+        assertThat(
+                        service.accept(
+                                json.readTree(
+                                        "{\"kind\":\"react_uncaught\",\"error_type\":\"TypeError\","
+                                                + "\"route_group\":\"ONBOARDING\"}")))
+                .isTrue();
+        assertThat(
+                        service.accept(
+                                json.readTree(
+                                        "{\"kind\":\"browser_error\",\"error_type\":\"Error\","
+                                                + "\"route_group\":\"ACCOUNT\"}")))
+                .isTrue();
+    }
+
+    @Test
     void assignsFixedSeverityToEachClientErrorKind() throws Exception {
         Logger logger =
                 (Logger)
