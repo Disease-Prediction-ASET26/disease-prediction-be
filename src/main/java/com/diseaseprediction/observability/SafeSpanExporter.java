@@ -84,12 +84,22 @@ final class SafeSpanExporter implements SpanExporter {
                 AttributeKey.stringKey("exception.type");
         private static final AttributeKey<String> EXCEPTION_TYPE =
                 AttributeKey.stringKey("exception.type");
+        private static final AttributeKey<String> SAFE_EXCEPTION_LOCATION =
+                AttributeKey.stringKey("exception.location");
+        private static final AttributeKey<String> EXCEPTION_STACKTRACE =
+                AttributeKey.stringKey("exception.stacktrace");
         private static final Pattern SAFE_EXCEPTION_CLASS_NAME =
                 Pattern.compile(
                         "(?=.{1,256}$)(?:[A-Za-z_$][A-Za-z0-9_$]*\\.)*"
                                 + "[A-Za-z_$][A-Za-z0-9_$]*(?:\\$[A-Za-z_$][A-Za-z0-9_$]*)*");
         private static final Pattern SAFE_EXCEPTION_SIMPLE_NAME =
                 Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]{0,127}");
+        private static final Pattern SAFE_APPLICATION_STACK_FRAME =
+                Pattern.compile(
+                        "^at\\s+(com\\.diseaseprediction\\.[A-Za-z0-9_$.]+)"
+                                + "\\.[A-Za-z_$][A-Za-z0-9_$]*"
+                                + "\\([^\\r\\n)]{0,512}\\.java:([1-9][0-9]{0,7})\\)$");
+        private static final int MAX_STACKTRACE_CHARS = 32_768;
         private static final AttributeKey<String> URL_PATH = AttributeKey.stringKey("url.path");
         private static final AttributeKey<String> HTTP_TARGET =
                 AttributeKey.stringKey("http.target");
@@ -272,6 +282,10 @@ final class SafeSpanExporter implements SpanExporter {
             if (exceptionType != null) {
                 safe.put(SAFE_EXCEPTION_TYPE, exceptionType);
             }
+            String exceptionLocation = safeExceptionLocation();
+            if (exceptionLocation != null) {
+                safe.put(SAFE_EXCEPTION_LOCATION, exceptionLocation);
+            }
             return safe.build();
         }
 
@@ -293,6 +307,38 @@ final class SafeSpanExporter implements SpanExporter {
                 String simpleName = type.substring(packageSeparator + 1);
                 if (SAFE_EXCEPTION_SIMPLE_NAME.matcher(simpleName).matches()) {
                     return simpleName;
+                }
+            }
+            return null;
+        }
+
+        private String safeExceptionLocation() {
+            Long status = safeStatus();
+            if (source.getStatus().getStatusCode() != StatusCode.ERROR
+                    && (status == null || status < 500)) {
+                return null;
+            }
+            for (EventData event : source.getEvents()) {
+                if (!"exception".equals(event.getName())) {
+                    continue;
+                }
+                String stackTrace = event.getAttributes().get(EXCEPTION_STACKTRACE);
+                if (stackTrace == null) {
+                    continue;
+                }
+                String boundedStackTrace =
+                        stackTrace.substring(
+                                0, Math.min(stackTrace.length(), MAX_STACKTRACE_CHARS));
+                for (String line : boundedStackTrace.split("\\R")) {
+                    var frame = SAFE_APPLICATION_STACK_FRAME.matcher(line.strip());
+                    if (!frame.matches()) {
+                        continue;
+                    }
+                    String className = frame.group(1);
+                    if (!SAFE_EXCEPTION_CLASS_NAME.matcher(className).matches()) {
+                        continue;
+                    }
+                    return className + ":" + frame.group(2);
                 }
             }
             return null;

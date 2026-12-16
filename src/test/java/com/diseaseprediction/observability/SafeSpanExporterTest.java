@@ -203,6 +203,49 @@ class SafeSpanExporterTest {
     }
 
     @Test
+    void retainsApplicationExceptionLocationButDropsStackTraceContent() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original = provider.get("test").spanBuilder("operation").startSpan();
+        original.addEvent(
+                "exception",
+                io.opentelemetry.api.common.Attributes.of(
+                        AttributeKey.stringKey("exception.type"),
+                        "com.diseaseprediction.service.AssessmentApiService$SyntheticFailure",
+                        AttributeKey.stringKey("exception.message"),
+                        "private-canary-name-and-diagnosis",
+                        AttributeKey.stringKey("exception.stacktrace"),
+                        "java.lang.RuntimeException: private-canary-diagnosis\n"
+                                + "\tat org.springframework.web.Filter.doFilter(Filter.java:91)\n"
+                                + "\tat com.diseaseprediction.service.AssessmentApiService.complete(AssessmentApiService.java:157)\n"
+                                + "\tat com.diseaseprediction.web.AssessmentController.submit(AssessmentController.java:42)"));
+        original.setStatus(StatusCode.ERROR, "private-canary-status-description");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals(
+                Set.of("exception.type", "exception.location"),
+                span.getAttributes().asMap().keySet().stream()
+                        .map(AttributeKey::getKey)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(
+                "SyntheticFailure",
+                span.getAttributes().get(AttributeKey.stringKey("exception.type")));
+        assertEquals(
+                "com.diseaseprediction.service.AssessmentApiService:157",
+                span.getAttributes().get(AttributeKey.stringKey("exception.location")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        assertFalse(span.getAttributes().toString().contains("AssessmentApiService.java"));
+        assertTrue(span.getEvents().isEmpty());
+        provider.close();
+    }
+
+    @Test
     void dropsExceptionTypeFromNonErrorSpansAndRejectsMalformedTypes() {
         CapturingExporter destination = new CapturingExporter();
         SdkTracerProvider provider =

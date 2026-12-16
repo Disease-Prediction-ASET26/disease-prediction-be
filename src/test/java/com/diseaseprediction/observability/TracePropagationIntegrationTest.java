@@ -210,13 +210,19 @@ class TracePropagationIntegrationTest {
                             "http.request.method",
                             "http.response.status_code",
                             "enduser.pseudo.id",
-                            "exception.type"),
+                            "exception.type",
+                            "exception.location"),
                     span.getAttributesList().stream()
                             .map(KeyValue::getKey)
                             .collect(java.util.stream.Collectors.toSet()));
             assertEquals("GET", stringAttribute(span, "http.request.method"));
             assertEquals(500L, longAttribute(span, "http.response.status_code"));
             assertEquals("SyntheticFailure", stringAttribute(span, "exception.type"));
+            assertTrue(
+                    stringAttribute(span, "exception.location")
+                            .matches(
+                                    "com\\.diseaseprediction\\.observability\\.TracePropagationIntegrationTest"
+                                            + "\\$TraceFailureProbe:[1-9][0-9]*"));
             assertTrue(stringAttribute(span, "enduser.pseudo.id").matches("usr_[0-9a-f]{32}"));
             for (byte[] bytes : EXPORTS) {
                 String exported = new String(bytes, StandardCharsets.ISO_8859_1);
