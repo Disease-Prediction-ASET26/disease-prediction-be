@@ -623,7 +623,6 @@ class SafeSpanExporterTest {
         serverResponseFailure.setAttribute("status", "502");
         serverResponseFailure.setStatus(StatusCode.UNSET);
         serverResponseFailure.end();
-
         assertNull(
                 destination.spans.get(0).getAttributes().get(AttributeKey.stringKey("error.type")));
         assertEquals(
