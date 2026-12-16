@@ -384,7 +384,7 @@ class SafeRequestLoggingIntegrationTest {
             assertThat(secondEvents.records.subList(beforeMissing, secondEvents.records.size()))
                     .anySatisfy(
                             event -> {
-                                assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                                assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
                                         .contains("category=message_suppressed");
                                 assertThat(event.getThrowableProxy()).isNull();
@@ -458,7 +458,7 @@ class SafeRequestLoggingIntegrationTest {
             assertThat(secondEvents.records)
                     .anySatisfy(
                             event -> {
-                                assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                                assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
                                         .contains(
                                                 "Framework event family=spring-web category=message_suppressed");
@@ -477,6 +477,7 @@ class SafeRequestLoggingIntegrationTest {
             for (String category :
                     new String[] {
                         "org.springframework.web.servlet.resource.PathResourceResolver",
+                        "org.springframework.web.servlet.resource.ResourceHandlerUtils",
                         "org.apache.catalina.connector.Request",
                         "org.springframework.web.servlet.DispatcherServlet"
                     }) {
@@ -500,6 +501,21 @@ class SafeRequestLoggingIntegrationTest {
                                                 ? "spring-web"
                                                 : "tomcat")
                                         + " category=message_suppressed");
+                assertThat(secondEvents.records.get(before).getLevel())
+                        .isEqualTo(
+                                category.equals(
+                                                        "org.springframework.web.servlet.resource.PathResourceResolver")
+                                                || category.equals(
+                                                        "org.springframework.web.servlet.resource.ResourceHandlerUtils")
+                                        ? Level.INFO
+                                        : Level.WARN);
+                if (category.equals(
+                        "org.springframework.web.servlet.resource.PathResourceResolver")) {
+                    source.error("resource failure {}", SECRET);
+                    assertThat(secondEvents.records).hasSize(before + 2);
+                    assertThat(secondEvents.records.get(before + 1).getLevel())
+                            .isEqualTo(Level.ERROR);
+                }
             }
 
             Logger disabled = logs.getLogger("org.apache.catalina.connector.Request");
@@ -576,7 +592,7 @@ class SafeRequestLoggingIntegrationTest {
             assertThat(resourceEvents.records)
                     .anySatisfy(
                             event -> {
-                                assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                                assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
                                         .contains("category=message_suppressed");
                             });
