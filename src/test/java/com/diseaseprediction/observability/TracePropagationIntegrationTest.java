@@ -119,6 +119,9 @@ class TracePropagationIntegrationTest {
 
     @Test
     void predictionClientPropagatesContextAndUsesTheSafeExporter() throws Exception {
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
         Span parent = tracer.nextSpan().name("private-canary-parent").start();
         try (Tracer.SpanInScope ignored = tracer.withSpan(parent)) {
             predictions.predict("private-canary-symptoms", List.of());
@@ -138,6 +141,13 @@ class TracePropagationIntegrationTest {
                     EXPORTS.stream().anyMatch(bytes -> containsSpanName(bytes, "POST /predict")),
                     "the sanitized AI client span should retain its fixed operation name; "
                             + "exported spans="
+                            + exportedSpanNames(EXPORTS));
+            assertEquals(
+                    1,
+                    allSpans(EXPORTS).stream()
+                            .filter(span -> span.getName().equals("POST /predict"))
+                            .count(),
+                    "one HTTP request should produce one AI client span; exported spans="
                             + exportedSpanNames(EXPORTS));
             for (byte[] bytes : EXPORTS) {
                 assertFalse(

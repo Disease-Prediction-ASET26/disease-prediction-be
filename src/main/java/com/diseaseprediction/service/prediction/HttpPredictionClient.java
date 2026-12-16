@@ -10,15 +10,11 @@ import com.diseaseprediction.api.model.Urgency;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import io.micrometer.tracing.Span;
-import io.micrometer.tracing.Tracer;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -42,30 +38,22 @@ public class HttpPredictionClient implements PredictionClient {
 
     private final RestClient restClient;
     private final int topK;
-    private final Tracer tracer;
 
     @Autowired
     public HttpPredictionClient(
             RestClient.Builder builder,
             @Value("${app.prediction.base-url:http://localhost:8000}") String baseUrl,
-            @Value("${app.prediction.top-k:5}") int topK,
-            Tracer tracer) {
+            @Value("${app.prediction.top-k:5}") int topK) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(2));
         requestFactory.setReadTimeout(Duration.ofSeconds(90));
         this.restClient = builder.baseUrl(baseUrl).requestFactory(requestFactory).build();
         this.topK = topK;
-        this.tracer = tracer;
     }
 
     HttpPredictionClient(RestClient restClient, int topK) {
-        this(restClient, topK, null);
-    }
-
-    HttpPredictionClient(RestClient restClient, int topK, Tracer tracer) {
         this.restClient = restClient;
         this.topK = topK;
-        this.tracer = tracer;
     }
 
     @Override
@@ -102,40 +90,9 @@ public class HttpPredictionClient implements PredictionClient {
 
     /** POST a body to the prediction service and map transport errors to HTTP statuses. */
     private AiPredictionResponse call(String path, Object body) {
-        if (tracer == null) {
-            return performPredictionRequest(path, body);
-        }
-
-        Span span =
-                tracer.spanBuilder()
-                        .name("prediction.client")
-                        .kind(Span.Kind.CLIENT)
-                        .tag("http.request.method", "POST")
-                        .tag("http.route", path)
-                        .start();
-        try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
-            try {
-                return performPredictionRequest(path, body);
-            } catch (RuntimeException exception) {
-                Integer upstreamStatus = upstreamStatus(exception);
-                if (upstreamStatus != null) {
-                    span.tag("http.status_code", Integer.toString(upstreamStatus));
-                }
-                span.error(exception);
-                throw exception;
-            }
-        } finally {
-            span.end();
-        }
-    }
-
-    private static Integer upstreamStatus(Throwable failure) {
-        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof RestClientResponseException response) {
-                return response.getStatusCode().value();
-            }
-        }
-        return null;
+        // The injected RestClient.Builder already creates the traced HTTP client span. Avoid
+        // wrapping it in a second CLIENT span for the same request.
+        return performPredictionRequest(path, body);
     }
 
     private AiPredictionResponse performPredictionRequest(String path, Object body) {
@@ -148,16 +105,20 @@ public class HttpPredictionClient implements PredictionClient {
                             .body(body)
                             .retrieve()
                             .body(AiPredictionResponse.class);
-        } catch (HttpClientErrorException.UnprocessableEntity exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNPROCESSABLE_ENTITY,
-                    "The prediction service could not identify a supported symptom.",
-                    exception);
         } catch (ResourceAccessException exception) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "The prediction service is not available. Please try again.",
                     exception);
+        } catch (RestClientResponseException exception) {
+            if (exception.getStatusCode().value() == HttpStatus.UNPROCESSABLE_ENTITY.value()) {
+                throw new ResponseStatusException(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "The prediction service could not identify a supported symptom.",
+                        exception);
+            }
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_GATEWAY, "The prediction service returned an error.", exception);
         } catch (RestClientException exception) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_GATEWAY, "The prediction service returned an error.", exception);
