@@ -10,6 +10,7 @@ final class SafeHttpRoutes {
             Set.of(
                     "/api/me",
                     "/api/me/consents",
+                    "/api/telemetry/client-errors",
                     "/api/invitations/lookup",
                     "/api/me/invitation",
                     "/api/doctor/reports",

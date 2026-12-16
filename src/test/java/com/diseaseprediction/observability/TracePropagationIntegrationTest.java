@@ -14,6 +14,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.sun.net.httpserver.HttpServer;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
@@ -26,10 +27,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -65,7 +70,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @Import({
     TestcontainersConfiguration.class,
     TracePropagationIntegrationTest.TraceActorLogProbe.class,
-    TracePropagationIntegrationTest.TraceFailureProbe.class
+    TracePropagationIntegrationTest.TraceFailureProbe.class,
+    TracePropagationIntegrationTest.RequestSpanTestConfiguration.class
 })
 @ExtendWith(OutputCaptureExtension.class)
 class TracePropagationIntegrationTest {
@@ -73,6 +79,8 @@ class TracePropagationIntegrationTest {
     private static final AtomicReference<String> TRACEPARENT = new AtomicReference<>();
     private static final List<byte[]> EXPORTS = new ArrayList<>();
     private static final AtomicReference<CollectorGate> GATE = new AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean SERVER_OBSERVATION_SEEN =
+            new java.util.concurrent.atomic.AtomicBoolean();
     private static final HttpServer PREDICTION_STUB = startPredictionStub();
     private static HttpServer collector = startCollector(0);
     private static final int COLLECTOR_PORT = collector.getAddress().getPort();
@@ -80,6 +88,7 @@ class TracePropagationIntegrationTest {
     @Autowired PredictionClient predictions;
     @Autowired Tracer tracer;
     @Autowired SdkTracerProvider provider;
+    @Autowired MeterRegistry meterRegistry;
     @LocalServerPort int applicationPort;
 
     @DynamicPropertySource
@@ -142,6 +151,7 @@ class TracePropagationIntegrationTest {
         synchronized (EXPORTS) {
             EXPORTS.clear();
         }
+        SERVER_OBSERVATION_SEEN.set(false);
 
         HttpRequest request =
                 HttpRequest.newBuilder(
@@ -159,6 +169,14 @@ class TracePropagationIntegrationTest {
                 HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
 
         assertEquals(400, response.statusCode());
+        assertTrue(SERVER_OBSERVATION_SEEN.get(), "Boot's servlet observation filter was active");
+        var requestTimer =
+                meterRegistry
+                        .find("http.server.requests")
+                        .tags("method", "POST", "uri", "/api/invitations/lookup", "status", "400")
+                        .timer();
+        assertNotNull(requestTimer, "the servlet observation must retain endpoint metrics");
+        assertTrue(requestTimer.count() > 0);
         assertTrue(
                 output.getAll()
                         .contains(
@@ -186,6 +204,9 @@ class TracePropagationIntegrationTest {
                                                             .SPAN_KIND_SERVER)
                             .count());
             assertTrue(span.getEndTimeUnixNano() > span.getStartTimeUnixNano());
+            assertTrue(
+                    span.getEndTimeUnixNano() - span.getStartTimeUnixNano() >= 100_000_000L,
+                    "the SERVER span should include the test-only downstream delay");
             assertEquals(
                     Set.of("http.request.method", "http.route", "http.response.status_code"),
                     span.getAttributesList().stream()
@@ -341,6 +362,164 @@ class TracePropagationIntegrationTest {
         assertNotNull(pseudonym);
         assertTrue(pseudonym.matches("usr_[0-9a-f]{32}"));
         assertTrue(output.getAll().contains("actor_id=" + pseudonym));
+        assertFalse(output.getAll().contains(subject));
+        assertFalse(output.getAll().contains(email));
+        assertFalse(output.getAll().contains(token));
+    }
+
+    @Test
+    void clientTelemetryIsStrictAuthenticatedAndExportsItsSuccessfulStatus(CapturedOutput output)
+            throws Exception {
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        FakeHanko.get().reset();
+        String subject = "e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8";
+        String email = "private-canary@example.test";
+        String token = TestTokens.token().subject(subject).email(email, true).build();
+        String route = "/api/telemetry/client-errors";
+
+        HttpResponse<Void> unauthenticatedProfile =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + "/api/me"))
+                                        .GET()
+                                        .build(),
+                                HttpResponse.BodyHandlers.discarding());
+        assertEquals(401, unauthenticatedProfile.statusCode());
+        var unauthorizedProfileTimer =
+                meterRegistry
+                        .find("http.server.requests")
+                        .tags("method", "GET", "uri", "/api/me", "status", "401")
+                        .timer();
+        assertNotNull(
+                unauthorizedProfileTimer,
+                "the unauthenticated profile route metric must keep its reviewed route");
+        assertTrue(unauthorizedProfileTimer.count() > 0);
+
+        HttpResponse<String> unauthenticated =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(401, unauthenticated.statusCode());
+
+        HttpResponse<String> extraField =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"react_uncaught\","
+                                                                + "\"error_type\":\"TypeError\","
+                                                                + "\"route_group\":\"PATIENT\","
+                                                                + "\"diagnostic\":\""
+                                                                + CANARY
+                                                                + "\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, extraField.statusCode());
+        assertTrue(extraField.body().isEmpty());
+        assertFalse(output.getAll().contains(CANARY));
+
+        HttpResponse<String> unknownEnum =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"unknown_kind\","
+                                                                + "\"error_type\":\"TypeError\","
+                                                                + "\"route_group\":\"PATIENT\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, unknownEnum.statusCode());
+        assertTrue(unknownEnum.body().isEmpty());
+
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        HttpResponse<String> accepted =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"react_uncaught\","
+                                                                + "\"error_type\":\"TypeError\","
+                                                                + "\"route_group\":\"PATIENT\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, accepted.statusCode());
+        assertTrue(accepted.body().isEmpty());
+        var clientErrorCounter =
+                meterRegistry
+                        .find("disease_prediction_client_errors")
+                        .tags("kind", "react_uncaught", "route_group", "PATIENT")
+                        .counter();
+        assertNotNull(clientErrorCounter);
+        assertEquals(1.0, clientErrorCounter.count());
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+
+        synchronized (EXPORTS) {
+            var span = findSpan(EXPORTS, "POST " + route);
+            assertEquals(204L, longAttribute(span, "http.response.status_code"));
+            assertEquals(route, stringAttribute(span, "http.route"));
+            String pseudonym = stringAttribute(span, "enduser.pseudo.id");
+            assertTrue(pseudonym.matches("usr_[0-9a-f]{32}"));
+            assertEquals(
+                    Set.of(
+                            "http.request.method",
+                            "http.route",
+                            "http.response.status_code",
+                            "enduser.pseudo.id"),
+                    span.getAttributesList().stream()
+                            .map(KeyValue::getKey)
+                            .collect(java.util.stream.Collectors.toSet()));
+            for (byte[] bytes : EXPORTS) {
+                String exported = new String(bytes, StandardCharsets.ISO_8859_1);
+                assertFalse(exported.contains(CANARY));
+                assertFalse(exported.contains(subject));
+                assertFalse(exported.contains(email));
+                assertFalse(exported.contains(token));
+            }
+            assertTrue(
+                    output.getAll()
+                            .contains(
+                                    "Client error observed kind=react_uncaught error_type=TypeError "
+                                            + "route_group=PATIENT actor_id="
+                                            + pseudonym));
+        }
+        assertFalse(output.getAll().contains(CANARY));
         assertFalse(output.getAll().contains(subject));
         assertFalse(output.getAll().contains(email));
         assertFalse(output.getAll().contains(token));
@@ -603,6 +782,40 @@ class TracePropagationIntegrationTest {
     private static final class SyntheticFailure extends RuntimeException {
         private SyntheticFailure(String message) {
             super(message);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class RequestSpanTestConfiguration {
+        @Bean
+        FilterRegistrationBean<org.springframework.web.filter.OncePerRequestFilter>
+                requestSpanDelayFilter() {
+            org.springframework.web.filter.OncePerRequestFilter filter =
+                    new org.springframework.web.filter.OncePerRequestFilter() {
+                        @Override
+                        protected void doFilterInternal(
+                                jakarta.servlet.http.HttpServletRequest request,
+                                jakarta.servlet.http.HttpServletResponse response,
+                                jakarta.servlet.FilterChain chain)
+                                throws jakarta.servlet.ServletException, IOException {
+                            if ("/api/invitations/lookup".equals(request.getRequestURI())) {
+                                SERVER_OBSERVATION_SEEN.set(
+                                        org.springframework.web.filter.ServerHttpObservationFilter
+                                                .findObservationContext(request)
+                                                .isPresent());
+                                try {
+                                    Thread.sleep(200);
+                                } catch (InterruptedException interrupted) {
+                                    Thread.currentThread().interrupt();
+                                    throw new jakarta.servlet.ServletException(interrupted);
+                                }
+                            }
+                            chain.doFilter(request, response);
+                        }
+                    };
+            var registration = new FilterRegistrationBean<>(filter);
+            registration.setOrder(Ordered.HIGHEST_PRECEDENCE + 3);
+            return registration;
         }
     }
 }

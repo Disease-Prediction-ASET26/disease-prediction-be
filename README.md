@@ -126,13 +126,16 @@ templates. Known prediction and identity
 client calls use fixed operation names. Prediction client spans include the
 HTTP method when present, for example `POST /predict` and
 `POST /predict/followup`. Server span names include the method when available
-and one of the reviewed `/api/...` route templates. The request completion
-filter annotates Spring's active server observation when present. If no server
-observation exists, it creates one sampled `SERVER` span using only the W3C
-parent context and ends it after the response, including async completion.
-Both paths stamp validated method, route template, response status, and actor
-pseudonym. When method metadata is absent, an exact reviewed route or path
-template is used alone. URLs, query
+and one of the reviewed `/api/...` route templates. A server-request-only
+tracing handler owns Spring's servlet observation span and extracts its W3C
+parent. The request completion filter annotates that span through the request
+observation context, so it does not depend on whichever nested span is current.
+Spring's HTTP metrics and the existing client and internal tracing handlers
+remain enabled. If no server observation exists, the filter creates one sampled
+`SERVER` span using only the W3C parent context and ends it after the response,
+including async completion. Both paths stamp validated method, route template,
+response status, and actor pseudonym. When method metadata is absent, an exact
+reviewed route or path template is used alone. URLs, query
 strings, SQL, exception messages, stacks, trace state, and unknown attributes
 are removed. Error spans may retain the exception's simple class name as
 `exception.type` and the first application class and line as
@@ -157,8 +160,12 @@ a request before MVC selects a handler, the filter matches its path only against
 the same finite route templates and never logs path values. Unknown methods or
 routes are logged as `unknown`. A validated actor pseudonym appears in the log
 correlation fields after authentication. Expected 4xx responses log at INFO;
-5xx responses log at ERROR. Request URLs, query strings, headers, bodies, and
-exception text are not included.
+5xx responses log at ERROR. A 5xx with a captured exception adds its bounded
+exception class and first application class and line with the fixed category
+`request_exception`; a 5xx without one uses `handled_server_error`. These logs
+never include exception messages, stacks, filesystem paths, request URLs, query
+strings, headers, or bodies. Successful report and follow-up lifecycle checks
+log at DEBUG; invariant violations remain WARN.
 
 Assessment traces add fixed spans for patient lookup, assessment persistence,
 and report sending. The `disease_prediction_backend_stage_duration` histogram
@@ -168,6 +175,20 @@ stage failures; 5xx and unclassified exceptions are. The AI call has its own
 client span with its safe route and upstream status, while the HTTP request
 metric remains the per-endpoint latency view. No patient or clinical values are
 stage attributes or metric labels.
+HTTP server metrics use the same reviewed route templates for their `uri` label,
+including requests that security rejects before MVC mapping. Unapproved paths use
+`UNKNOWN` and never add request path values to metric labels.
+
+Authenticated clients may report `POST /api/telemetry/client-errors`. Its exact
+JSON object contains only `kind`, `error_type`, and `route_group`, each from the
+enum values in `src/main/resources/openapi/telemetry-api.yaml`; extra fields and
+unknown values receive an empty 400 response. Accepted reports return 204. The
+backend logs only those enum values and a validated actor pseudonym when
+available. Uncaught React errors, browser errors, and unhandled rejections log at
+ERROR; errors caught by a React boundary log at WARN; recoverable React errors
+log at INFO. Its `disease_prediction_client_errors_total` counter uses only the
+`kind` and `route_group` labels, with at most 25 combinations. It does not record
+messages, stacks, URLs, request bodies, or tokens.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
@@ -183,7 +204,10 @@ Access-audit and bootstrap-invitation failures use the same safe details.
 
 This protection sanitizes Tomcat/container and Spring Web `WARN`/`ERROR` records,
 along with fixed request-bearing resolver categories, before appenders see them.
-It drops `TRACE`/`DEBUG` records from those framework packages. It does not
+Expected MVC 4xx validation and not-found records are written at INFO; request
+completion already records the canonical route, status, and duration. Other
+framework warnings and all errors keep their severity. It drops `TRACE`/`DEBUG`
+records from those framework packages. It does not
 cover all application, library, SQL, authentication, or access logs. Do not log
 request data in those paths or enable verbose logging for them. Review logging
 when adding interceptors or changing exception handling. The application

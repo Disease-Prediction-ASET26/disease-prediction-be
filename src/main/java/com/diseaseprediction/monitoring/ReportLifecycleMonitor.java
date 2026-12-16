@@ -61,7 +61,7 @@ public final class ReportLifecycleMonitor {
                 return;
             }
             if (actual == expected) {
-                log.info(
+                log.debug(
                         "MOP report.lifecycle validated: operation={} from={} to={}",
                         operation,
                         from,
