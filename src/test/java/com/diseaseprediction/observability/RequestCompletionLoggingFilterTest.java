@@ -292,8 +292,9 @@ class RequestCompletionLoggingFilterTest {
                                                         20_000_000L);
                                                 ((HttpServletResponse) servletResponse)
                                                         .setStatus(503);
-                                                throw new IllegalStateException(
-                                                        "private exception " + SECRET);
+                                                throw new jakarta.servlet.ServletException(
+                                                        "private exception " + SECRET,
+                                                        new IOException("private cause " + SECRET));
                                             }))
                     .hasMessage("private exception " + SECRET);
 
@@ -335,7 +336,7 @@ class RequestCompletionLoggingFilterTest {
                                     .get(
                                             io.opentelemetry.api.common.AttributeKey.stringKey(
                                                     "exception.type")))
-                    .isEqualTo("IllegalStateException");
+                    .isEqualTo("IOException");
             assertThat(
                             span.getAttributes()
                                     .get(
@@ -472,7 +473,7 @@ class RequestCompletionLoggingFilterTest {
     }
 
     @Test
-    void recordsTheRootCauseOnTheServerSpanButRethrowsTheServletWrapper() throws Exception {
+    void annotatesWithTheRootCauseAndRethrowsTheServletWrapper() throws Exception {
         io.micrometer.tracing.Span observationSpan = mock(io.micrometer.tracing.Span.class);
         when(observationSpan.isNoop()).thenReturn(false);
         RequestCompletionLoggingFilter tracedFilter =
@@ -506,6 +507,13 @@ class RequestCompletionLoggingFilterTest {
                 .isSameAs(wrapper);
 
         verify(observationSpan).error(cause);
+        org.mockito.ArgumentCaptor<String> location =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(observationSpan)
+                .tag(org.mockito.ArgumentMatchers.eq("exception.location"), location.capture());
+        assertThat(location.getValue())
+                .matches(
+                        "com\\.diseaseprediction\\.observability\\.RequestCompletionLoggingFilterTest:[1-9][0-9]*");
         verify(observationSpan).tag("status", 500L);
     }
 

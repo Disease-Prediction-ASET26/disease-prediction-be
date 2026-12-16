@@ -58,6 +58,8 @@ class SafeSpanExporterTest {
                 "development",
                 span.getResource()
                         .getAttribute(AttributeKey.stringKey("deployment.environment.name")));
+        assertEquals(
+                "backend", span.getResource().getAttribute(AttributeKey.stringKey("service.name")));
         assertEquals("POST /api/assessments/{assessmentId}", span.getName());
         assertEquals(
                 "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));

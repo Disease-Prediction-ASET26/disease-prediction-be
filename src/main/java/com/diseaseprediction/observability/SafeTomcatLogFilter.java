@@ -5,6 +5,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.turbo.TurboFilter;
 import ch.qos.logback.core.spi.FilterReply;
 
+import jakarta.servlet.http.HttpServletRequest;
+
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.slf4j.Marker;
@@ -14,7 +16,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/** Removes request data from selected server and MVC records before any appender sees it. */
+/** Replaces request-bearing server and MVC records with bounded safe diagnostics. */
 public final class SafeTomcatLogFilter extends TurboFilter {
     private static final org.slf4j.Logger SAFE =
             LoggerFactory.getLogger("com.diseaseprediction.observability.request_failure");
@@ -92,6 +94,8 @@ public final class SafeTomcatLogFilter extends TurboFilter {
                                 || (name.equals(
                                                 "org.springframework.web.servlet.mvc.support.DefaultHandlerExceptionResolver")
                                         && isClientErrorResponse()));
+        SafeRequestContext requestContext = safeRequestContext(expectedNotFoundLogger);
+        String family = safeLoggerFamily(name);
 
         String type = "unknown";
         String location = "unknown";
@@ -106,11 +110,28 @@ public final class SafeTomcatLogFilter extends TurboFilter {
         String replacement;
         Object[] replacementArguments;
         if (original == null) {
-            replacement = "Framework event family={} category=message_suppressed";
-            replacementArguments = new Object[] {springWebLogger ? "spring-web" : "tomcat"};
+            replacement =
+                    "Framework event family={} method={} route={} status={} "
+                            + "category=message_suppressed";
+            replacementArguments =
+                    new Object[] {
+                        family,
+                        requestContext.method(),
+                        requestContext.route(),
+                        requestContext.status()
+                    };
         } else {
-            replacement = "Request failed type={} location={}";
-            replacementArguments = new Object[] {type, location};
+            replacement =
+                    "Request failed family={} method={} route={} status={} type={} location={}";
+            replacementArguments =
+                    new Object[] {
+                        family,
+                        requestContext.method(),
+                        requestContext.route(),
+                        requestContext.status(),
+                        type,
+                        location
+                    };
         }
         Map<String, String> originalMdc = null;
         boolean mdcCaptured = false;
@@ -159,6 +180,66 @@ public final class SafeTomcatLogFilter extends TurboFilter {
 
     private static boolean validId(String value, Pattern pattern) {
         return value != null && pattern.matcher(value).matches() && !value.matches("0+");
+    }
+
+    private static String safeLoggerFamily(String name) {
+        if (name.startsWith("org.apache.catalina.")) {
+            return "tomcat-catalina";
+        }
+        if (name.startsWith("org.apache.coyote.")) {
+            return "tomcat-coyote";
+        }
+        if (name.startsWith("org.apache.tomcat.")) {
+            return "tomcat";
+        }
+        return "spring-web";
+    }
+
+    private static SafeRequestContext safeRequestContext(boolean expectedNotFound) {
+        if (!(RequestContextHolder.getRequestAttributes()
+                instanceof ServletRequestAttributes requestAttributes)) {
+            return SafeRequestContext.unavailable();
+        }
+        try {
+            HttpServletRequest request = requestAttributes.getRequest();
+            String method = safeMethod(request == null ? null : request.getMethod());
+            String route =
+                    request == null
+                            ? SafeHttpRoutes.UNMATCHED_ROUTE
+                            : safeRoute(request.getRequestURI());
+            String status = safeStatus(requestAttributes, expectedNotFound);
+            return new SafeRequestContext(method, route, status);
+        } catch (RuntimeException ignored) {
+            return SafeRequestContext.unavailable();
+        }
+    }
+
+    private static String safeMethod(String method) {
+        return method != null && SafeHttpRoutes.METHODS.contains(method) ? method : "unknown";
+    }
+
+    private static String safeRoute(String requestUri) {
+        String route = SafeHttpRoutes.canonicalServerRoute(requestUri);
+        return route == null ? SafeHttpRoutes.UNMATCHED_ROUTE : route;
+    }
+
+    private static String safeStatus(
+            ServletRequestAttributes requestAttributes, boolean expectedNotFound) {
+        if (expectedNotFound) {
+            return "404";
+        }
+        var response = requestAttributes.getResponse();
+        if (response == null) {
+            return "unknown";
+        }
+        int status = response.getStatus();
+        return status >= 100 && status <= 599 ? Integer.toString(status) : "unknown";
+    }
+
+    private record SafeRequestContext(String method, String route, String status) {
+        private static SafeRequestContext unavailable() {
+            return new SafeRequestContext("unknown", SafeHttpRoutes.UNMATCHED_ROUTE, "unknown");
+        }
     }
 
     private static boolean isClientErrorResponse() {

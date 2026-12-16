@@ -158,10 +158,10 @@ emit an empty or redacted actor field. Unsampled traces may not be retained.
 Each completed HTTP request logs only its allowlisted method and route template,
 numeric response status, and elapsed milliseconds. If Spring Security rejects
 a request before MVC selects a handler, the filter matches its path only against
-the same finite route templates and never logs path values. Unknown methods or
-routes are logged as `unknown`. A validated actor pseudonym appears as
-`actor_id` in the correlation prefix after authentication. Expected 4xx
-responses log at INFO; 5xx responses log at ERROR. A 5xx with a captured
+the same finite route templates and never logs path values. Unknown methods are
+logged as `unknown`; unapproved routes use `/unmatched`. A validated actor
+pseudonym appears as `actor_id` in the correlation prefix after authentication.
+Expected 4xx responses log at INFO; 5xx responses log at ERROR. A 5xx with a captured
 exception adds its bounded exception class and first application class and line with the fixed category
 `request_exception`; a 5xx without one uses `handled_server_error`. These logs
 never include exception messages, stacks, filesystem paths, request URLs, query
@@ -195,12 +195,13 @@ The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
 set to a more verbose level. Selected embedded Tomcat failure records and
 Spring MVC's default exception-resolver records are replaced with a fixed
-diagnostic. When available, that diagnostic includes only the exception type
-and the first application class and line. It copies only valid current trace
-and span IDs into the replacement record, then restores the caller's logging
-context. Tomcat may log a failure after the request trace has closed, so that
-replacement may have no trace ID. The original message, exception, and causes
-are discarded.
+diagnostic. When available, that diagnostic includes a bounded logger family,
+canonical method, route and status, plus the exception type and first safe
+application class and line. It copies only valid current trace/span IDs and a
+validated actor pseudonym into the replacement record, then restores the
+caller's logging context. Tomcat may log a failure after the request trace has
+closed, so that replacement may have no trace ID. The original message,
+exception, and causes are discarded.
 Access-audit and bootstrap-invitation failures use the same safe details.
 
 This protection sanitizes Tomcat/container and Spring Web `WARN`/`ERROR` records,

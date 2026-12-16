@@ -302,8 +302,10 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
-                                        .contains(
-                                                "Request failed type=java.lang.IllegalArgumentException");
+                                        .contains("type=java.lang.IllegalArgumentException")
+                                        .contains("family=tomcat-coyote")
+                                        .contains("route=/unmatched")
+                                        .doesNotContain(SECRET);
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
         } finally {
@@ -325,8 +327,10 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
-                                        .contains(
-                                                "Request failed type=java.lang.IllegalArgumentException");
+                                        .contains("type=java.lang.IllegalArgumentException")
+                                        .contains("family=tomcat-coyote")
+                                        .contains("route=/unmatched")
+                                        .doesNotContain(SECRET);
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
 
@@ -386,7 +390,10 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
-                                        .contains("category=message_suppressed");
+                                        .contains("category=message_suppressed")
+                                        .contains("route=/unmatched")
+                                        .contains("status=404")
+                                        .doesNotContain(SECRET);
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
             assertThat(request(port(second), "async")).isEqualTo(500);
@@ -460,8 +467,12 @@ class SafeRequestLoggingIntegrationTest {
                             event -> {
                                 assertThat(event.getLevel()).isEqualTo(Level.INFO);
                                 assertThat(event.getFormattedMessage())
-                                        .contains(
-                                                "Framework event family=spring-web category=message_suppressed");
+                                        .contains("Framework event family=spring-web")
+                                        .contains("method=POST")
+                                        .contains("route=/unmatched")
+                                        .contains("status=400")
+                                        .contains("category=message_suppressed")
+                                        .doesNotContain(SECRET);
                                 assertThat(event.getThrowableProxy()).isNull();
                             });
             assertThat(secondEvents.records)
@@ -495,12 +506,16 @@ class SafeRequestLoggingIntegrationTest {
                 assertThat(raw.records).isEmpty();
                 assertThat(secondEvents.records).hasSize(before + 1);
                 assertThat(secondEvents.records.get(before).getFormattedMessage())
-                        .isEqualTo(
+                        .contains(
                                 "Framework event family="
                                         + (category.startsWith("org.springframework.web.")
                                                 ? "spring-web"
-                                                : "tomcat")
-                                        + " category=message_suppressed");
+                                                : "tomcat-catalina"))
+                        .contains("method=unknown")
+                        .contains("route=/unmatched")
+                        .contains("status=unknown")
+                        .contains("category=message_suppressed")
+                        .doesNotContain(SECRET);
                 assertThat(secondEvents.records.get(before).getLevel())
                         .isEqualTo(
                                 category.equals(
@@ -512,6 +527,11 @@ class SafeRequestLoggingIntegrationTest {
                 if (category.equals(
                         "org.springframework.web.servlet.resource.PathResourceResolver")) {
                     source.error("resource failure {}", SECRET);
+                    assertThat(secondEvents.records).hasSize(before + 2);
+                    assertThat(secondEvents.records.get(before + 1).getLevel())
+                            .isEqualTo(Level.ERROR);
+                } else if (category.equals("org.springframework.web.servlet.DispatcherServlet")) {
+                    source.error("framework failure {}", SECRET);
                     assertThat(secondEvents.records).hasSize(before + 2);
                     assertThat(secondEvents.records.get(before + 1).getLevel())
                             .isEqualTo(Level.ERROR);
@@ -538,6 +558,7 @@ class SafeRequestLoggingIntegrationTest {
             original.addAppender(denied);
             MDC.put("traceId", "0123456789abcdef0123456789abcdef");
             MDC.put("spanId", "0123456789abcdef");
+            MDC.put("enduser.pseudo.id", "usr_0123456789abcdef0123456789abcdef");
             MDC.put("untrusted", SECRET);
             try {
                 original.error("raw " + SECRET, failure("one"));
@@ -551,12 +572,26 @@ class SafeRequestLoggingIntegrationTest {
                 original.error("invalid trace " + SECRET, failure("invalid"));
                 assertThat(MDC.get("traceId")).isEqualTo(SECRET);
                 assertThat(secondEvents.records).hasSize(beforeInvalid + 1);
-                assertThat(secondEvents.records.get(beforeInvalid).getMDCPropertyMap()).isEmpty();
+                assertThat(secondEvents.records.get(beforeInvalid).getMDCPropertyMap())
+                        .containsOnlyKeys("enduser.pseudo.id")
+                        .containsEntry("enduser.pseudo.id", "usr_0123456789abcdef0123456789abcdef");
                 MDC.put("traceId", "00000000000000000000000000000000");
                 int beforeZero = secondEvents.records.size();
                 original.error("zero trace " + SECRET, failure("zero"));
                 assertThat(secondEvents.records).hasSize(beforeZero + 1);
-                assertThat(secondEvents.records.get(beforeZero).getMDCPropertyMap()).isEmpty();
+                assertThat(secondEvents.records.get(beforeZero).getMDCPropertyMap())
+                        .containsOnlyKeys("enduser.pseudo.id")
+                        .containsEntry("enduser.pseudo.id", "usr_0123456789abcdef0123456789abcdef");
+                MDC.put("traceId", "0123456789abcdef0123456789abcdef");
+                MDC.put("enduser.pseudo.id", SECRET);
+                int beforeInvalidActor = secondEvents.records.size();
+                original.error("invalid actor " + SECRET, failure("invalid-actor"));
+                assertThat(secondEvents.records).hasSize(beforeInvalidActor + 1);
+                assertThat(secondEvents.records.get(beforeInvalidActor).getMDCPropertyMap())
+                        .containsEntry("traceId", "0123456789abcdef0123456789abcdef")
+                        .containsEntry("spanId", "0123456789abcdef")
+                        .doesNotContainKey("enduser.pseudo.id");
+                assertThat(MDC.get("enduser.pseudo.id")).isEqualTo(SECRET);
             } finally {
                 MDC.clear();
                 original.detachAppender(denied);
@@ -575,6 +610,9 @@ class SafeRequestLoggingIntegrationTest {
                                         .containsEntry(
                                                 "traceId", "0123456789abcdef0123456789abcdef")
                                         .containsEntry("spanId", "0123456789abcdef")
+                                        .containsEntry(
+                                                "enduser.pseudo.id",
+                                                "usr_0123456789abcdef0123456789abcdef")
                                         .doesNotContainKey("untrusted");
                                 assertThat(event.getFormattedMessage()).doesNotContain(SECRET);
                                 assertThat(event.getThrowableProxy()).isNull();
