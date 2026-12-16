@@ -17,11 +17,6 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: read
-env:
-  MAVEN_OPTS: >-
-    -Daether.connector.basic.downstreamThreads=2
-    -Daether.transport.http.retryHandler.interval=15000
-    -Daether.transport.http.retryHandler.intervalMax=60000
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

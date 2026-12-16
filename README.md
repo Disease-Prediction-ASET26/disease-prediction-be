@@ -14,6 +14,11 @@ Needs **JDK 25**. Use the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows) —
 ./mvnw clean package       # build the runnable jar
 ```
 
+The Maven wrapper limits artifact downloads to two concurrent requests. It retries HTTP 429
+responses after 15 seconds, increasing the delay up to 60 seconds. When Maven Central sends a
+`Retry-After` header, Maven honors that delay. These settings apply to local, Docker, and CI builds
+that use `./mvnw`.
+
 ## Docker
 
 The backend needs PostgreSQL and a 32-byte Base64 `DATA_ENCRYPTION_KEY` to
