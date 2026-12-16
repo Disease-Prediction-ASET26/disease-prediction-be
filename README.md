@@ -126,13 +126,20 @@ templates. Known prediction and identity
 client calls use fixed operation names. Prediction client spans include the
 HTTP method when present, for example `POST /predict` and
 `POST /predict/followup`. Server span names include the method when available
-and one of the reviewed `/api/...` route templates. When method metadata is
-absent, an exact reviewed route or path template is used alone. URLs, query
+and one of the reviewed `/api/...` route templates. The request completion
+filter annotates Spring's active server observation when present. If no server
+observation exists, it creates one sampled `SERVER` span using only the W3C
+parent context and ends it after the response, including async completion.
+Both paths stamp validated method, route template, response status, and actor
+pseudonym. When method metadata is absent, an exact reviewed route or path
+template is used alone. URLs, query
 strings, SQL, exception messages, stacks, trace state, and unknown attributes
-are removed. Error spans may retain only the exception's simple class name as
-`exception.type`; at most one source event is kept in memory for this extraction,
-and the exporter removes all events before export. Unknown routes keep a generic
-span name.
+are removed. Error spans may retain the exception's simple class name as
+`exception.type` and the first application class and line as
+`exception.location`. The exporter extracts these from at most one in-memory
+exception event, then removes all events before export. It never exports the
+exception message, full stack, source file path, or method text. Unknown routes
+keep a generic span name.
 After Hanko session validation and the account-status check, authenticated
 requests with a canonical UUID subject may include `enduser.pseudo.id` on the
 server span and in request-scoped log correlation. It is `usr_` plus a 128-bit

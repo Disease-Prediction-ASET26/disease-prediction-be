@@ -2,6 +2,14 @@ package com.diseaseprediction.observability;
 
 import com.diseaseprediction.security.TraceActorInterceptor;
 
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.context.Scope;
+import io.opentelemetry.context.propagation.TextMapGetter;
+
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.FilterChain;
@@ -12,14 +20,20 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.server.observation.ServerRequestObservationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.filter.ServerHttpObservationFilter;
 import org.springframework.web.servlet.HandlerMapping;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
@@ -27,23 +41,60 @@ import java.util.regex.Pattern;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 2)
 final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
+    private static final TextMapGetter<HttpServletRequest> REQUEST_HEADERS =
+            new TextMapGetter<>() {
+                @Override
+                public Iterable<String> keys(HttpServletRequest request) {
+                    return List.of("traceparent", "tracestate");
+                }
+
+                @Override
+                public String get(HttpServletRequest request, String key) {
+                    if (request == null
+                            || !("traceparent".equalsIgnoreCase(key)
+                                    || "tracestate".equalsIgnoreCase(key))) {
+                        return null;
+                    }
+                    return request.getHeader(key);
+                }
+            };
     private static final Logger LOG =
             LoggerFactory.getLogger("com.diseaseprediction.observability.request_completion");
     private static final Pattern TRACE_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern SPAN_ID = Pattern.compile("[0-9a-f]{16}");
     private static final Pattern PSEUDONYMOUS_ACTOR = Pattern.compile("usr_[0-9a-f]{32}");
 
+    private final OpenTelemetry openTelemetry;
+
+    @Autowired
+    RequestCompletionLoggingFilter(ObjectProvider<OpenTelemetry> openTelemetry) {
+        this.openTelemetry = openTelemetry.getIfAvailable(OpenTelemetry::noop);
+    }
+
+    RequestCompletionLoggingFilter(OpenTelemetry openTelemetry) {
+        this.openTelemetry = openTelemetry;
+    }
+
     @Override
     protected void doFilterInternal(
             HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        RequestCompletion completion = new RequestCompletion(request, response, System.nanoTime());
+        RequestSpan requestSpan = requestSpan(request);
+        RequestCompletion completion =
+                new RequestCompletion(request, response, System.nanoTime(), requestSpan);
+        Scope spanScope =
+                requestSpan.owned() && requestSpan.span().getSpanContext().isValid()
+                        ? requestSpan.span().makeCurrent()
+                        : null;
         try {
             filterChain.doFilter(request, response);
         } catch (IOException | ServletException | RuntimeException | Error failure) {
-            completion.markFailed();
+            completion.markFailed(failure);
             throw failure;
         } finally {
+            if (spanScope != null) {
+                spanScope.close();
+            }
             if (request.isAsyncStarted()) {
                 try {
                     request.getAsyncContext().addListener(completion.asyncListener());
@@ -56,22 +107,54 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
         }
     }
 
+    private RequestSpan requestSpan(HttpServletRequest request) {
+        Optional<ServerRequestObservationContext> observation =
+                ServerHttpObservationFilter.findObservationContext(request);
+        if (observation.isPresent()) {
+            // The outer Spring observation owns this request span and its lifecycle.
+            return new RequestSpan(Span.current(), false);
+        }
+
+        Context parent =
+                openTelemetry
+                        .getPropagators()
+                        .getTextMapPropagator()
+                        .extract(Context.root(), request, REQUEST_HEADERS);
+        Span span =
+                openTelemetry
+                        .getTracer("com.diseaseprediction.http.server")
+                        .spanBuilder("HTTP " + RequestCompletion.safeMethod(request.getMethod()))
+                        .setSpanKind(SpanKind.SERVER)
+                        .setParent(parent)
+                        .startSpan();
+        return new RequestSpan(span, true);
+    }
+
+    private record RequestSpan(Span span, boolean owned) {}
+
     private static final class RequestCompletion {
         private final HttpServletRequest request;
         private final HttpServletResponse response;
         private final long startedNanos;
+        private final RequestSpan requestSpan;
         private final AtomicBoolean logged = new AtomicBoolean();
         private volatile boolean failed;
+        private volatile Throwable failure;
 
         private RequestCompletion(
-                HttpServletRequest request, HttpServletResponse response, long startedNanos) {
+                HttpServletRequest request,
+                HttpServletResponse response,
+                long startedNanos,
+                RequestSpan requestSpan) {
             this.request = request;
             this.response = response;
             this.startedNanos = startedNanos;
+            this.requestSpan = requestSpan;
         }
 
-        private void markFailed() {
+        private void markFailed(Throwable failure) {
             failed = true;
+            this.failure = failure;
         }
 
         private AsyncListener asyncListener() {
@@ -83,12 +166,12 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
 
                 @Override
                 public void onTimeout(AsyncEvent event) {
-                    markFailed();
+                    markFailed(event.getThrowable());
                 }
 
                 @Override
                 public void onError(AsyncEvent event) {
-                    markFailed();
+                    markFailed(event.getThrowable());
                 }
 
                 @Override
@@ -115,6 +198,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             long durationMillis = Math.max(0, (System.nanoTime() - startedNanos) / 1_000_000L);
             String actor =
                     safeActor(request.getAttribute(TraceActorInterceptor.REQUEST_ACTOR_ATTRIBUTE));
+            annotateSpan(requestSpan, method, route, status, actor, failure);
 
             Map<String, String> originalMdc = MDC.getCopyOfContextMap();
             try {
@@ -147,6 +231,52 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                 } else {
                     MDC.setContextMap(originalMdc);
                 }
+            }
+        }
+
+        private static void annotateSpan(
+                RequestSpan requestSpan,
+                String method,
+                String route,
+                int status,
+                String actor,
+                Throwable failure) {
+            Span span = requestSpan.span();
+            if (!span.getSpanContext().isValid() || !span.isRecording()) {
+                if (requestSpan.owned()) {
+                    span.end();
+                }
+                return;
+            }
+
+            boolean knownMethod = SafeHttpRoutes.METHODS.contains(method);
+            boolean knownRoute = SafeHttpRoutes.SERVER_ROUTES.contains(route);
+            if (knownMethod) {
+                span.setAttribute("http.request.method", method);
+            }
+            if (knownRoute) {
+                span.setAttribute("http.route", route);
+            }
+            span.setAttribute("http.response.status_code", (long) status);
+            if (actor != null) {
+                span.setAttribute("enduser.pseudo.id", actor);
+            }
+
+            String spanName =
+                    knownRoute
+                            ? (knownMethod ? method + " " + route : route)
+                            : (knownMethod ? method + " request" : "operation");
+            span.updateName(spanName);
+            if (status >= 500) {
+                span.setStatus(StatusCode.ERROR);
+            } else if (status >= 400) {
+                span.setStatus(StatusCode.UNSET);
+            }
+            if (requestSpan.owned() && failure != null) {
+                span.recordException(failure);
+            }
+            if (requestSpan.owned()) {
+                span.end();
             }
         }
 
