@@ -2,6 +2,10 @@ package com.diseaseprediction.observability;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -11,6 +15,7 @@ import ch.qos.logback.core.AppenderBase;
 
 import com.diseaseprediction.security.TraceActorInterceptor;
 
+import io.micrometer.tracing.handler.TracingObservationHandler;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
@@ -23,6 +28,7 @@ import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import io.opentelemetry.sdk.trace.export.SpanExporter;
 import io.opentelemetry.sdk.trace.samplers.Sampler;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.AfterEach;
@@ -308,7 +314,8 @@ class RequestCompletionLoggingFilterTest {
     }
 
     @Test
-    void reusesSpringRequestObservationSpanInsteadOfCreatingAnotherServerSpan() throws Exception {
+    void annotatesTheServerSpanStoredOnItsObservationInsteadOfTheCurrentNestedSpan()
+            throws Exception {
         List<SpanData> exported = new CopyOnWriteArrayList<>();
         SdkTracerProvider provider =
                 SdkTracerProvider.builder()
@@ -320,38 +327,90 @@ class RequestCompletionLoggingFilterTest {
                         .build();
         OpenTelemetry openTelemetry =
                 OpenTelemetrySdk.builder().setTracerProvider(provider).build();
-        var tracer = openTelemetry.getTracer("test");
-        var springSpan =
-                tracer.spanBuilder("spring request").setSpanKind(SpanKind.SERVER).startSpan();
+        var nestedSpan =
+                openTelemetry
+                        .getTracer("test")
+                        .spanBuilder("nested operation")
+                        .setSpanKind(SpanKind.INTERNAL)
+                        .startSpan();
+        io.micrometer.tracing.Span observationSpan = mock(io.micrometer.tracing.Span.class);
+        when(observationSpan.isNoop()).thenReturn(false);
         RequestCompletionLoggingFilter tracedFilter =
                 new RequestCompletionLoggingFilter(openTelemetry);
-        MockHttpServletRequest request =
-                request("GET", "/api/assessments/" + SUBJECT + "?email=private@example.invalid");
+        MockHttpServletRequest request = request("GET", "/api/assessments/" + SUBJECT);
         request.setAttribute(
                 HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/assessments/{assessmentId}");
         MockHttpServletResponse response = new MockHttpServletResponse();
+        var observation =
+                new org.springframework.http.server.observation.ServerRequestObservationContext(
+                        request, response);
+        var tracingContext =
+                observation.computeIfAbsent(
+                        TracingObservationHandler.TracingContext.class,
+                        ignored -> new TracingObservationHandler.TracingContext());
+        tracingContext.setSpan(observationSpan);
         request.setAttribute(
                 org.springframework.web.filter.ServerHttpObservationFilter
                         .CURRENT_OBSERVATION_CONTEXT_ATTRIBUTE,
-                new org.springframework.http.server.observation.ServerRequestObservationContext(
-                        request, response));
+                observation);
 
-        try (var ignored = springSpan.makeCurrent()) {
+        try (var ignored = nestedSpan.makeCurrent()) {
             tracedFilter.doFilter(
                     request,
                     response,
                     (servletRequest, servletResponse) ->
                             ((HttpServletResponse) servletResponse).setStatus(400));
         } finally {
-            springSpan.end();
+            nestedSpan.end();
             provider.close();
         }
 
+        verify(observationSpan).tag("method", "GET");
+        verify(observationSpan).tag("uri", "/api/assessments/{assessmentId}");
+        verify(observationSpan).tag("status", 400L);
+        verify(observationSpan).name("GET /api/assessments/{assessmentId}");
+        verify(observationSpan, never()).end();
         assertThat(exported).hasSize(1);
-        assertThat(exported.getFirst().getName()).isEqualTo("GET /api/assessments/{assessmentId}");
-        assertThat(exported.getFirst().getKind()).isEqualTo(SpanKind.SERVER);
-        assertThat(exported.getFirst().getStatus().getStatusCode())
-                .isEqualTo(io.opentelemetry.api.trace.StatusCode.UNSET);
+        assertThat(exported.getFirst().getKind()).isEqualTo(SpanKind.INTERNAL);
+        assertThat(exported.getFirst().getName()).isEqualTo("operation");
+    }
+
+    @Test
+    void recordsTheRootCauseOnTheServerSpanButRethrowsTheServletWrapper() throws Exception {
+        io.micrometer.tracing.Span observationSpan = mock(io.micrometer.tracing.Span.class);
+        when(observationSpan.isNoop()).thenReturn(false);
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(OpenTelemetry.noop());
+        MockHttpServletRequest request = request("GET", "/api/assessments");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/assessments");
+        var observation =
+                new org.springframework.http.server.observation.ServerRequestObservationContext(
+                        request, response);
+        var tracingContext =
+                observation.computeIfAbsent(
+                        TracingObservationHandler.TracingContext.class,
+                        ignored -> new TracingObservationHandler.TracingContext());
+        tracingContext.setSpan(observationSpan);
+        request.setAttribute(
+                org.springframework.web.filter.ServerHttpObservationFilter
+                        .CURRENT_OBSERVATION_CONTEXT_ATTRIBUTE,
+                observation);
+        RuntimeException cause = new IllegalStateException("private failure detail");
+        ServletException wrapper = new ServletException("private wrapper detail", cause);
+
+        assertThatThrownBy(
+                        () ->
+                                tracedFilter.doFilter(
+                                        request,
+                                        response,
+                                        (servletRequest, servletResponse) -> {
+                                            throw wrapper;
+                                        }))
+                .isSameAs(wrapper);
+
+        verify(observationSpan).error(cause);
+        verify(observationSpan).tag("status", 500L);
     }
 
     private static MockHttpServletRequest request(String method, String uri) {
