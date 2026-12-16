@@ -5,6 +5,11 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.Mockito.mock;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.Patient;
 import com.diseaseprediction.domain.StoredAssessment;
@@ -15,6 +20,7 @@ import com.diseaseprediction.monitoring.ReportLifecycleMonitor.Operation;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -39,13 +45,7 @@ class WorkflowMonitoringTest {
         report.open();
 
         assertThat(output.getAll())
-                .contains(
-                        "MOP report.lifecycle validated: operation=SEND from=DRAFT to=SENT",
-                        "MOP report.lifecycle validated: operation=OPEN from=SENT to=OPENED",
-                        "MOP report.lifecycle validated: operation=HAND_OVER from=OPENED to=SENT",
-                        "MOP report.lifecycle validated: operation=RETURN_TO_DRAFT from=SENT to=DRAFT",
-                        "MOP report.lifecycle validated: operation=REVIEW from=SENT to=REVIEWED",
-                        "MOP report.lifecycle validated: operation=OPEN from=REVIEWED to=REVIEWED")
+                .doesNotContain("MOP report.lifecycle validated")
                 .doesNotContain("violation", "Private notes");
     }
 
@@ -81,10 +81,8 @@ class WorkflowMonitoringTest {
 
         assertThat(output.getAll())
                 .contains(
-                        "MOP assessment.followup validated: from=IN_PROGRESS to=COMPLETED rounds=4",
-                        "MOP assessment.followup violation: operation=RECORD_ANSWER from=COMPLETED",
-                        "MOP assessment.followup validated: from=IN_PROGRESS to=IN_PROGRESS rounds=1")
-                .doesNotContain("Private follow-up state");
+                        "MOP assessment.followup violation: operation=RECORD_ANSWER from=COMPLETED")
+                .doesNotContain("Private follow-up state", "MOP assessment.followup validated");
     }
 
     @Test
@@ -99,6 +97,45 @@ class WorkflowMonitoringTest {
                         "expected=COMPLETED actual=COMPLETED expectedRounds=4 actualRounds=5",
                         "expected=COMPLETED actual=IN_PROGRESS expectedRounds=4 actualRounds=4")
                 .doesNotContain("validated");
+    }
+
+    @Test
+    void validatedTransitionsUseDebugAndInvariantViolationsStayWarn() {
+        Logger reportLogger = (Logger) LoggerFactory.getLogger(ReportLifecycleMonitor.class);
+        Logger followUpLogger = (Logger) LoggerFactory.getLogger(AssessmentFollowUpMonitor.class);
+        Level previousReportLevel = reportLogger.getLevel();
+        Level previousFollowUpLevel = followUpLogger.getLevel();
+        ListAppender<ILoggingEvent> reportEvents = new ListAppender<>();
+        ListAppender<ILoggingEvent> followUpEvents = new ListAppender<>();
+        reportEvents.start();
+        followUpEvents.start();
+        reportLogger.setLevel(Level.DEBUG);
+        followUpLogger.setLevel(Level.DEBUG);
+        reportLogger.addAppender(reportEvents);
+        followUpLogger.addAppender(followUpEvents);
+
+        try {
+            ReportLifecycleMonitor.before(Operation.SEND, ReportStatus.DRAFT)
+                    .afterReturning(ReportStatus.SENT);
+            ReportLifecycleMonitor.before(Operation.OPEN, ReportStatus.DRAFT);
+            AssessmentFollowUpMonitor.before(AssessmentStatus.IN_PROGRESS, 0, false)
+                    .afterReturning(AssessmentStatus.IN_PROGRESS, 1);
+            AssessmentFollowUpMonitor.before(AssessmentStatus.COMPLETED, 1, false);
+
+            assertThat(reportEvents.list)
+                    .extracting(ILoggingEvent::getLevel)
+                    .containsExactly(Level.DEBUG, Level.WARN);
+            assertThat(followUpEvents.list)
+                    .extracting(ILoggingEvent::getLevel)
+                    .containsExactly(Level.DEBUG, Level.WARN);
+        } finally {
+            reportLogger.detachAppender(reportEvents);
+            followUpLogger.detachAppender(followUpEvents);
+            reportEvents.stop();
+            followUpEvents.stop();
+            reportLogger.setLevel(previousReportLevel);
+            followUpLogger.setLevel(previousFollowUpLevel);
+        }
     }
 
     private static StoredAssessment assessment(int rounds, boolean completed) {

@@ -160,8 +160,12 @@ a request before MVC selects a handler, the filter matches its path only against
 the same finite route templates and never logs path values. Unknown methods or
 routes are logged as `unknown`. A validated actor pseudonym appears in the log
 correlation fields after authentication. Expected 4xx responses log at INFO;
-5xx responses log at ERROR. Request URLs, query strings, headers, bodies, and
-exception text are not included.
+5xx responses log at ERROR. A 5xx with a captured exception adds its bounded
+exception class and first application class and line with the fixed category
+`request_exception`; a 5xx without one uses `handled_server_error`. These logs
+never include exception messages, stacks, filesystem paths, request URLs, query
+strings, headers, or bodies. Successful report and follow-up lifecycle checks
+log at DEBUG; invariant violations remain WARN.
 
 Assessment traces add fixed spans for patient lookup, assessment persistence,
 and report sending. The `disease_prediction_backend_stage_duration` histogram
@@ -174,6 +178,17 @@ stage attributes or metric labels.
 HTTP server metrics use the same reviewed route templates for their `uri` label,
 including requests that security rejects before MVC mapping. Unapproved paths use
 `UNKNOWN` and never add request path values to metric labels.
+
+Authenticated clients may report `POST /api/telemetry/client-errors`. Its exact
+JSON object contains only `kind`, `error_type`, and `route_group`, each from the
+enum values in `src/main/resources/openapi/telemetry-api.yaml`; extra fields and
+unknown values receive an empty 400 response. Accepted reports return 204. The
+backend logs only those enum values and a validated actor pseudonym when
+available. Uncaught React errors, browser errors, and unhandled rejections log at
+ERROR; errors caught by a React boundary log at WARN; recoverable React errors
+log at INFO. Its `disease_prediction_client_errors_total` counter uses only the
+`kind` and `route_group` labels, with at most 25 combinations. It does not record
+messages, stacks, URLs, request bodies, or tokens.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
