@@ -19,14 +19,17 @@ import java.util.regex.Pattern;
 public class ClientTelemetryService {
     private static final Logger LOG =
             LoggerFactory.getLogger("com.diseaseprediction.observability.client_error");
-    private static final Set<String> FIELDS = Set.of("kind", "error_type", "route_group");
-    private static final Set<String> KINDS =
+    private static final Set<String> LEGACY_FIELDS = Set.of("kind", "error_type", "route_group");
+    private static final Set<String> API_SERVER_ERROR_FIELDS =
+            Set.of("kind", "error_type", "route_group", "failed_trace_id");
+    private static final Set<String> LEGACY_KINDS =
             Set.of(
                     "react_uncaught",
                     "react_caught",
                     "react_recoverable",
                     "browser_error",
                     "unhandled_rejection");
+    private static final String API_SERVER_ERROR_KIND = "api_server_error";
     private static final Set<String> ERROR_TYPES =
             Set.of(
                     "Error",
@@ -42,6 +45,8 @@ public class ClientTelemetryService {
     private static final Set<String> ROUTE_GROUPS =
             Set.of("PUBLIC", "ONBOARDING", "ACCOUNT", "PATIENT", "DOCTOR", "ADMIN", "UNKNOWN");
     private static final Pattern SAFE_ACTOR = Pattern.compile("usr_[0-9a-f]{32}");
+    private static final Pattern SAFE_FAILED_TRACE_ID = Pattern.compile("[0-9a-f]{32}");
+    private static final String ZERO_TRACE_ID = "00000000000000000000000000000000";
 
     private final MeterRegistry meterRegistry;
 
@@ -49,46 +54,63 @@ public class ClientTelemetryService {
         this.meterRegistry = meterRegistry;
     }
 
-    /** Returns false for every shape or value outside the exact three-field enum contract. */
+    /** Returns false for every shape or value outside the fixed client telemetry contract. */
     public boolean accept(JsonNode payload) {
-        if (payload == null || !payload.isObject() || payload.size() != FIELDS.size()) {
+        if (payload == null || !payload.isObject()) {
             return false;
         }
 
         Set<String> fields = new HashSet<>(payload.propertyNames());
-        if (!FIELDS.equals(fields)) {
-            return false;
-        }
-
         String kind = textValue(payload, "kind");
         String errorType = textValue(payload, "error_type");
         String routeGroup = textValue(payload, "route_group");
-        if (!KINDS.contains(kind)
-                || !ERROR_TYPES.contains(errorType)
-                || !ROUTE_GROUPS.contains(routeGroup)) {
+        boolean apiServerError = API_SERVER_ERROR_KIND.equals(kind);
+        if (apiServerError) {
+            String failedTraceId = textValue(payload, "failed_trace_id");
+            if (!API_SERVER_ERROR_FIELDS.equals(fields)
+                    || !"UNKNOWN".equals(errorType)
+                    || !isSafeFailedTraceId(failedTraceId)) {
+                return false;
+            }
+        } else if (!LEGACY_FIELDS.equals(fields) || !LEGACY_KINDS.contains(kind)) {
+            return false;
+        }
+        if (!ERROR_TYPES.contains(errorType) || !ROUTE_GROUPS.contains(routeGroup)) {
             return false;
         }
 
         Counter.builder("disease_prediction_client_errors")
-                .description("Accepted browser error reports by fixed kind and route group")
+                .description("Accepted client error reports by fixed kind and route group")
                 .tag("kind", kind)
                 .tag("route_group", routeGroup)
                 .register(meterRegistry)
                 .increment();
 
         String actor = safeActor(MDC.get("enduser.pseudo.id"));
-        logClientError(kind, errorType, routeGroup, actor == null ? "unknown" : actor);
+        logClientError(
+                kind,
+                errorType,
+                routeGroup,
+                actor == null ? "unknown" : actor,
+                apiServerError ? textValue(payload, "failed_trace_id") : null);
         return true;
     }
 
     private static void logClientError(
-            String kind, String errorType, String routeGroup, String actor) {
+            String kind, String errorType, String routeGroup, String actor, String failedTraceId) {
         String message = "Client error observed kind={} error_type={} route_group={} actor_id={}";
+        if (failedTraceId != null) {
+            message += " failed_trace_id={}";
+        }
+        Object[] arguments =
+                failedTraceId == null
+                        ? new Object[] {kind, errorType, routeGroup, actor}
+                        : new Object[] {kind, errorType, routeGroup, actor, failedTraceId};
         switch (kind) {
-            case "react_uncaught", "browser_error", "unhandled_rejection" ->
-                    LOG.error(message, kind, errorType, routeGroup, actor);
-            case "react_caught" -> LOG.warn(message, kind, errorType, routeGroup, actor);
-            case "react_recoverable" -> LOG.info(message, kind, errorType, routeGroup, actor);
+            case "react_uncaught", "browser_error", "unhandled_rejection", API_SERVER_ERROR_KIND ->
+                    LOG.error(message, arguments);
+            case "react_caught" -> LOG.warn(message, arguments);
+            case "react_recoverable" -> LOG.info(message, arguments);
             default -> throw new IllegalArgumentException("Client error kind was not validated");
         }
     }
@@ -100,5 +122,11 @@ public class ClientTelemetryService {
 
     private static String safeActor(String value) {
         return value != null && SAFE_ACTOR.matcher(value).matches() ? value : null;
+    }
+
+    private static boolean isSafeFailedTraceId(String value) {
+        return value != null
+                && SAFE_FAILED_TRACE_ID.matcher(value).matches()
+                && !ZERO_TRACE_ID.equals(value);
     }
 }

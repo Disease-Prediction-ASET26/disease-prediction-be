@@ -180,18 +180,21 @@ HTTP server metrics use the same reviewed route templates for their `uri` label,
 including requests that security rejects before MVC mapping. Unapproved paths use
 `UNKNOWN` and never add request path values to metric labels.
 
-Authenticated clients may report `POST /api/telemetry/client-errors`. Its exact
-JSON object contains only `kind`, `error_type`, and `route_group`, each from the
-enum values in `src/main/resources/openapi/telemetry-api.yaml`; extra fields and
-unknown values receive an empty 400 response. Accepted reports return 204. The
-backend logs only those enum values and a validated actor pseudonym when
-available. Uncaught React errors, browser errors, and unhandled rejections log at
-ERROR; errors caught by a React boundary log at WARN; recoverable React errors
-log at INFO. Its `disease_prediction_client_errors_total` counter uses only the
-`kind` and `route_group` labels, with at most 35 combinations. Route groups are
-`PUBLIC`, `ONBOARDING`, `ACCOUNT`, `PATIENT`, `DOCTOR`, `ADMIN`, and `UNKNOWN`.
-It does not record
-messages, stacks, URLs, request bodies, or tokens.
+Authenticated clients may report `POST /api/telemetry/client-errors`. Existing
+reports use exactly `kind`, `error_type`, and `route_group`. API response errors
+use exactly those fields plus `failed_trace_id`, which must be a nonzero,
+lowercase 32-character trace ID; their `error_type` is `UNKNOWN`. Other extra
+fields, misplaced trace IDs, and unknown values receive an empty 400 response.
+Accepted reports return 204. The backend logs only the fixed enum values, a
+validated actor pseudonym when available, and the API error's validated
+`failed_trace_id`. This ID links the browser report to the failed request log;
+the telemetry submission has its own trace. Uncaught React errors, browser
+errors, unhandled rejections, and API response errors log at ERROR; errors
+caught by a React boundary log at WARN; recoverable React errors log at INFO.
+The `disease_prediction_client_errors_total` counter uses only the `kind` and
+`route_group` labels, with at most 42 combinations. Route groups are `PUBLIC`,
+`ONBOARDING`, `ACCOUNT`, `PATIENT`, `DOCTOR`, `ADMIN`, and `UNKNOWN`. It does not
+record messages, stacks, URLs, request bodies, or tokens.
 
 The backend requires Logback for request-log protection. It suppresses DEBUG and
 TRACE records in Spring Web, Catalina, Coyote, and Tomcat, even if a logger is
