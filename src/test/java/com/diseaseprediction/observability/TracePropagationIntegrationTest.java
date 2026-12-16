@@ -149,6 +149,9 @@ class TracePropagationIntegrationTest {
                                         "http://127.0.0.1:"
                                                 + applicationPort
                                                 + "/api/invitations/lookup"))
+                        .header(
+                                "traceparent",
+                                "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01")
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString("{}"))
                         .build();
@@ -164,6 +167,25 @@ class TracePropagationIntegrationTest {
         synchronized (EXPORTS) {
             io.opentelemetry.proto.trace.v1.Span span =
                     findSpan(EXPORTS, "POST /api/invitations/lookup");
+            assertEquals(
+                    io.opentelemetry.proto.trace.v1.Span.SpanKind.SPAN_KIND_SERVER, span.getKind());
+            assertEquals(
+                    "0123456789abcdef0123456789abcdef",
+                    HexFormat.of().formatHex(span.getTraceId().toByteArray()));
+            assertEquals(
+                    "0123456789abcdef",
+                    HexFormat.of().formatHex(span.getParentSpanId().toByteArray()));
+            assertEquals(
+                    1,
+                    allSpans(EXPORTS).stream()
+                            .filter(candidate -> candidate.getTraceId().equals(span.getTraceId()))
+                            .filter(
+                                    candidate ->
+                                            candidate.getKind()
+                                                    == io.opentelemetry.proto.trace.v1.Span.SpanKind
+                                                            .SPAN_KIND_SERVER)
+                            .count());
+            assertTrue(span.getEndTimeUnixNano() > span.getStartTimeUnixNano());
             assertEquals(
                     Set.of("http.request.method", "http.route", "http.response.status_code"),
                     span.getAttributesList().stream()
@@ -210,13 +232,19 @@ class TracePropagationIntegrationTest {
                             "http.request.method",
                             "http.response.status_code",
                             "enduser.pseudo.id",
-                            "exception.type"),
+                            "exception.type",
+                            "exception.location"),
                     span.getAttributesList().stream()
                             .map(KeyValue::getKey)
                             .collect(java.util.stream.Collectors.toSet()));
             assertEquals("GET", stringAttribute(span, "http.request.method"));
             assertEquals(500L, longAttribute(span, "http.response.status_code"));
             assertEquals("SyntheticFailure", stringAttribute(span, "exception.type"));
+            assertTrue(
+                    stringAttribute(span, "exception.location")
+                            .matches(
+                                    "com\\.diseaseprediction\\.observability\\.TracePropagationIntegrationTest"
+                                            + "\\$TraceFailureProbe:[1-9][0-9]*"));
             assertTrue(stringAttribute(span, "enduser.pseudo.id").matches("usr_[0-9a-f]{32}"));
             for (byte[] bytes : EXPORTS) {
                 String exported = new String(bytes, StandardCharsets.ISO_8859_1);
@@ -436,6 +464,23 @@ class TracePropagationIntegrationTest {
                         + expectedName
                         + "; exported spans="
                         + exportedSpanNames(exports));
+    }
+
+    private static List<io.opentelemetry.proto.trace.v1.Span> allSpans(List<byte[]> exports) {
+        List<io.opentelemetry.proto.trace.v1.Span> spans = new ArrayList<>();
+        for (byte[] data : exports) {
+            try {
+                for (var resource :
+                        ExportTraceServiceRequest.parseFrom(data).getResourceSpansList()) {
+                    for (var scope : resource.getScopeSpansList()) {
+                        spans.addAll(scope.getSpansList());
+                    }
+                }
+            } catch (InvalidProtocolBufferException e) {
+                throw new AssertionError("Collector received invalid OTLP protobuf", e);
+            }
+        }
+        return spans;
     }
 
     private static String stringAttribute(io.opentelemetry.proto.trace.v1.Span span, String name) {

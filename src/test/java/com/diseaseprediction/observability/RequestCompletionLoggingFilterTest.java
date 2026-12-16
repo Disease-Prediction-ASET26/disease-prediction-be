@@ -11,6 +11,18 @@ import ch.qos.logback.core.AppenderBase;
 
 import com.diseaseprediction.security.TraceActorInterceptor;
 
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.api.trace.propagation.W3CTraceContextPropagator;
+import io.opentelemetry.context.propagation.ContextPropagators;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.common.CompletableResultCode;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
+import io.opentelemetry.sdk.trace.export.SpanExporter;
+import io.opentelemetry.sdk.trace.samplers.Sampler;
+
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.jupiter.api.AfterEach;
@@ -22,6 +34,8 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.web.servlet.HandlerMapping;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -31,7 +45,8 @@ class RequestCompletionLoggingFilterTest {
     private static final String ACTOR = "usr_0123456789abcdef0123456789abcdef";
     private static final String LOGGER_NAME =
             "com.diseaseprediction.observability.request_completion";
-    private final RequestCompletionLoggingFilter filter = new RequestCompletionLoggingFilter();
+    private final RequestCompletionLoggingFilter filter =
+            new RequestCompletionLoggingFilter(OpenTelemetry.noop());
 
     @AfterEach
     void clearMdc() {
@@ -188,6 +203,157 @@ class RequestCompletionLoggingFilterTest {
         }
     }
 
+    @Test
+    void createsSafeSampledServerSpanWithW3cParentWhenSpringObservationIsAbsent() throws Exception {
+        List<SpanData> exported = new CopyOnWriteArrayList<>();
+        SpanExporter capture = new CapturingExporter(exported);
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .setSampler(Sampler.alwaysOn())
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(capture, "development")))
+                        .build();
+        OpenTelemetry openTelemetry =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(provider)
+                        .setPropagators(
+                                ContextPropagators.create(W3CTraceContextPropagator.getInstance()))
+                        .build();
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(openTelemetry);
+        String traceId = "0123456789abcdef0123456789abcdef";
+        String parentSpanId = "0123456789abcdef";
+        MockHttpServletRequest request =
+                request("POST", "/api/assessments/" + SUBJECT + "?secret=" + SECRET);
+        request.addHeader("traceparent", "00-" + traceId + "-" + parentSpanId + "-01");
+        request.addHeader("Authorization", "Bearer " + SECRET);
+        request.setContent(SECRET.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        request.setAttribute(
+                HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/assessments/{assessmentId}");
+        request.setAttribute(TraceActorInterceptor.REQUEST_ACTOR_ATTRIBUTE, ACTOR);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    tracedFilter.doFilter(
+                                            request,
+                                            response,
+                                            (servletRequest, servletResponse) -> {
+                                                java.util.concurrent.locks.LockSupport.parkNanos(
+                                                        20_000_000L);
+                                                ((HttpServletResponse) servletResponse)
+                                                        .setStatus(503);
+                                                throw new IllegalStateException(
+                                                        "private exception " + SECRET);
+                                            }))
+                    .hasMessage("private exception " + SECRET);
+
+            assertThat(exported).hasSize(1);
+            SpanData span = exported.getFirst();
+            assertThat(span.getKind()).isEqualTo(SpanKind.SERVER);
+            assertThat(span.getTraceId()).isEqualTo(traceId);
+            assertThat(span.getParentSpanContext().getSpanId()).isEqualTo(parentSpanId);
+            assertThat(span.getName()).isEqualTo("POST /api/assessments/{assessmentId}");
+            assertThat(span.getEndEpochNanos()).isGreaterThan(span.getStartEpochNanos());
+            assertThat(span.getStatus().getStatusCode())
+                    .isEqualTo(io.opentelemetry.api.trace.StatusCode.ERROR);
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.stringKey(
+                                                    "http.request.method")))
+                    .isEqualTo("POST");
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.stringKey(
+                                                    "http.route")))
+                    .isEqualTo("/api/assessments/{assessmentId}");
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.longKey(
+                                                    "http.response.status_code")))
+                    .isEqualTo(503L);
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.stringKey(
+                                                    "enduser.pseudo.id")))
+                    .isEqualTo(ACTOR);
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.stringKey(
+                                                    "exception.type")))
+                    .isEqualTo("IllegalStateException");
+            assertThat(
+                            span.getAttributes()
+                                    .get(
+                                            io.opentelemetry.api.common.AttributeKey.stringKey(
+                                                    "exception.location")))
+                    .startsWith(
+                            "com.diseaseprediction.observability.RequestCompletionLoggingFilterTest:");
+            assertThat(span.getEvents()).isEmpty();
+            assertThat(span.toString())
+                    .doesNotContain(SECRET)
+                    .doesNotContain(SUBJECT)
+                    .doesNotContain("Authorization")
+                    .doesNotContain("private exception");
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    void reusesSpringRequestObservationSpanInsteadOfCreatingAnotherServerSpan() throws Exception {
+        List<SpanData> exported = new CopyOnWriteArrayList<>();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .setSampler(Sampler.alwaysOn())
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(
+                                                new CapturingExporter(exported), "local")))
+                        .build();
+        OpenTelemetry openTelemetry =
+                OpenTelemetrySdk.builder().setTracerProvider(provider).build();
+        var tracer = openTelemetry.getTracer("test");
+        var springSpan =
+                tracer.spanBuilder("spring request").setSpanKind(SpanKind.SERVER).startSpan();
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(openTelemetry);
+        MockHttpServletRequest request =
+                request("GET", "/api/assessments/" + SUBJECT + "?email=private@example.invalid");
+        request.setAttribute(
+                HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/assessments/{assessmentId}");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        request.setAttribute(
+                org.springframework.web.filter.ServerHttpObservationFilter
+                        .CURRENT_OBSERVATION_CONTEXT_ATTRIBUTE,
+                new org.springframework.http.server.observation.ServerRequestObservationContext(
+                        request, response));
+
+        try (var ignored = springSpan.makeCurrent()) {
+            tracedFilter.doFilter(
+                    request,
+                    response,
+                    (servletRequest, servletResponse) ->
+                            ((HttpServletResponse) servletResponse).setStatus(400));
+        } finally {
+            springSpan.end();
+            provider.close();
+        }
+
+        assertThat(exported).hasSize(1);
+        assertThat(exported.getFirst().getName()).isEqualTo("GET /api/assessments/{assessmentId}");
+        assertThat(exported.getFirst().getKind()).isEqualTo(SpanKind.SERVER);
+        assertThat(exported.getFirst().getStatus().getStatusCode())
+                .isEqualTo(io.opentelemetry.api.trace.StatusCode.UNSET);
+    }
+
     private static MockHttpServletRequest request(String method, String uri) {
         return new MockHttpServletRequest(method, uri);
     }
@@ -207,6 +373,30 @@ class RequestCompletionLoggingFilterTest {
     private static void detach(Logger logger, Events events) {
         logger.detachAppender(events);
         events.stop();
+    }
+
+    private static final class CapturingExporter implements SpanExporter {
+        private final List<SpanData> spans;
+
+        private CapturingExporter(List<SpanData> spans) {
+            this.spans = spans;
+        }
+
+        @Override
+        public CompletableResultCode export(Collection<SpanData> spans) {
+            this.spans.addAll(new ArrayList<>(spans));
+            return CompletableResultCode.ofSuccess();
+        }
+
+        @Override
+        public CompletableResultCode flush() {
+            return CompletableResultCode.ofSuccess();
+        }
+
+        @Override
+        public CompletableResultCode shutdown() {
+            return CompletableResultCode.ofSuccess();
+        }
     }
 
     private static final class Events extends AppenderBase<ILoggingEvent> {
