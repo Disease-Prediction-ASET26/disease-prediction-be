@@ -2,6 +2,7 @@ package com.diseaseprediction.observability;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -510,11 +511,12 @@ class TracePropagationIntegrationTest {
         assertEquals(1.0, clientErrorCounter.count());
         assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
 
+        String pseudonym;
         synchronized (EXPORTS) {
             var span = findSpan(EXPORTS, "POST " + route);
             assertEquals(204L, longAttribute(span, "http.response.status_code"));
             assertEquals(route, stringAttribute(span, "http.route"));
-            String pseudonym = stringAttribute(span, "enduser.pseudo.id");
+            pseudonym = stringAttribute(span, "enduser.pseudo.id");
             assertTrue(pseudonym.matches("usr_[0-9a-f]{32}"));
             assertEquals(
                     Set.of(
@@ -539,6 +541,94 @@ class TracePropagationIntegrationTest {
                                             + "route_group=PATIENT actor_id="
                                             + pseudonym));
         }
+
+        String failedTraceId = "a123456789abcdef0123456789abcdef";
+        synchronized (EXPORTS) {
+            EXPORTS.clear();
+        }
+        HttpResponse<String> linkedApiError =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"api_server_error\","
+                                                                + "\"error_type\":\"UNKNOWN\","
+                                                                + "\"route_group\":\"PATIENT\","
+                                                                + "\"failed_trace_id\":\""
+                                                                + failedTraceId
+                                                                + "\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, linkedApiError.statusCode());
+        assertTrue(linkedApiError.body().isEmpty());
+        var apiErrorCounter =
+                meterRegistry
+                        .find("disease_prediction_client_errors")
+                        .tags("kind", "api_server_error", "route_group", "PATIENT")
+                        .counter();
+        assertNotNull(apiErrorCounter);
+        assertEquals(1.0, apiErrorCounter.count());
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+        synchronized (EXPORTS) {
+            var linkedTelemetrySpan = findSpan(EXPORTS, "POST " + route);
+            assertNotEquals(failedTraceId, linkedTelemetrySpan.getTraceId());
+            assertEquals(
+                    Set.of(
+                            "http.request.method",
+                            "http.route",
+                            "http.response.status_code",
+                            "enduser.pseudo.id"),
+                    linkedTelemetrySpan.getAttributesList().stream()
+                            .map(KeyValue::getKey)
+                            .collect(java.util.stream.Collectors.toSet()));
+            for (byte[] bytes : EXPORTS) {
+                String exported = new String(bytes, StandardCharsets.ISO_8859_1);
+                assertFalse(exported.contains(failedTraceId));
+                assertFalse(exported.contains(CANARY));
+                assertFalse(exported.contains(subject));
+                assertFalse(exported.contains(email));
+                assertFalse(exported.contains(token));
+            }
+        }
+        assertTrue(
+                output.getAll()
+                        .contains(
+                                "Client error observed kind=api_server_error "
+                                        + "error_type=UNKNOWN route_group=PATIENT actor_id="
+                                        + pseudonym
+                                        + " failed_trace_id="
+                                        + failedTraceId));
+
+        HttpResponse<String> invalidTraceId =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"api_server_error\","
+                                                                + "\"error_type\":\"UNKNOWN\","
+                                                                + "\"route_group\":\"PATIENT\","
+                                                                + "\"failed_trace_id\":\""
+                                                                + CANARY
+                                                                + "\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, invalidTraceId.statusCode());
+        assertFalse(output.getAll().contains(CANARY));
+
         assertFalse(output.getAll().contains(CANARY));
         assertFalse(output.getAll().contains(subject));
         assertFalse(output.getAll().contains(email));
