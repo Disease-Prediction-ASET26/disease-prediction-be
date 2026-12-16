@@ -4,6 +4,7 @@ import java.util.Set;
 
 /** Fixed HTTP methods and route templates approved for telemetry export. */
 final class SafeHttpRoutes {
+    static final String UNMATCHED_ROUTE = "/unmatched";
     static final Set<String> METHODS =
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
     static final Set<String> SERVER_ROUTES =
@@ -28,7 +29,8 @@ final class SafeHttpRoutes {
                     "/api/assessments",
                     "/api/assessments/followup",
                     "/api/assessments/{assessmentId}/report/send",
-                    "/api/assessments/{assessmentId}");
+                    "/api/assessments/{assessmentId}",
+                    UNMATCHED_ROUTE);
     static final Set<String> CLIENT_PATHS =
             Set.of("/predict", "/predict/followup", "/sessions/validate");
     static final Set<String> INTERNAL_SPANS =

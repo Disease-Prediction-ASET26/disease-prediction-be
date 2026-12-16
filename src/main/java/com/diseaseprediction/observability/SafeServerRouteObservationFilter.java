@@ -18,11 +18,13 @@ final class SafeServerRouteObservationFilter implements ObservationFilter {
             HttpServletRequest request = serverContext.getCarrier();
             String route =
                     request == null
-                            ? null
+                            ? SafeHttpRoutes.UNMATCHED_ROUTE
                             : SafeHttpRoutes.canonicalServerRoute(request.getRequestURI());
+            if (route == null) {
+                route = SafeHttpRoutes.UNMATCHED_ROUTE;
+            }
             serverContext.setPathPattern(route);
-            serverContext.addLowCardinalityKeyValue(
-                    KeyValue.of("uri", route == null ? "UNKNOWN" : route));
+            serverContext.addLowCardinalityKeyValue(KeyValue.of("uri", route));
         }
         return context;
     }

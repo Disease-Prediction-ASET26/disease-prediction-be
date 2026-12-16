@@ -84,7 +84,7 @@ class PrivatePrometheusPortIntegrationTest {
                                 line ->
                                         line.contains("method=\"GET\"")
                                                 && line.contains("status=\"401\"")
-                                                && line.contains("uri=\"UNKNOWN\"")),
+                                                && line.contains("uri=\"/unmatched\"")),
                 "an unapproved route should not expose request path segments; body="
                         + privateResponse.body());
         assertFalse(privateResponse.body().contains("private-canary"));
