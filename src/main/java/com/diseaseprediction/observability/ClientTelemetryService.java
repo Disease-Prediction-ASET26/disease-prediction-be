@@ -40,7 +40,7 @@ public class ClientTelemetryService {
                     "DOMException",
                     "UNKNOWN");
     private static final Set<String> ROUTE_GROUPS =
-            Set.of("PUBLIC", "PATIENT", "DOCTOR", "ADMIN", "UNKNOWN");
+            Set.of("PUBLIC", "ONBOARDING", "ACCOUNT", "PATIENT", "DOCTOR", "ADMIN", "UNKNOWN");
     private static final Pattern SAFE_ACTOR = Pattern.compile("usr_[0-9a-f]{32}");
 
     private final MeterRegistry meterRegistry;
