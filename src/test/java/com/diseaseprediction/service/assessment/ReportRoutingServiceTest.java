@@ -1,11 +1,15 @@
 package com.diseaseprediction.service.assessment;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
@@ -18,6 +22,10 @@ import com.diseaseprediction.domain.enums.ReportStatus;
 import com.diseaseprediction.repository.DoctorRepository;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -26,6 +34,7 @@ import java.util.List;
  * Specialty routing (FR-P4): a completed assessment's report goes to a verified doctor whose
  * specialty matches the top prediction, or stays DRAFT when there is no match.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class ReportRoutingServiceTest {
 
     private final DoctorRepository doctors = mock(DoctorRepository.class);
@@ -92,15 +101,26 @@ class ReportRoutingServiceTest {
     }
 
     @Test
-    void staysDraftWhenNoVerifiedDoctorMatches() {
+    void staysDraftWithoutLoggingThePredictionDerivedSpecialty(CapturedOutput output) {
+        String specialtyCanary = "specialty-canary";
         StoredReport report = draftReportSpy();
-        when(doctors.findBySpecialtyAndVerifiedTrueAndStatus("Cardiology", AccountStatus.ACTIVE))
+        when(doctors.findBySpecialtyAndVerifiedTrueAndStatus(specialtyCanary, AccountStatus.ACTIVE))
                 .thenReturn(List.of());
 
-        routing.route(assessmentWith(report), resultWithTopSpecialty("Cardiology"));
+        Logger logger = (Logger) LoggerFactory.getLogger(ReportRoutingService.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.DEBUG);
+        try {
+            routing.route(assessmentWith(report), resultWithTopSpecialty(specialtyCanary));
+        } finally {
+            logger.setLevel(previousLevel);
+        }
 
         assertEquals(ReportStatus.DRAFT, report.getStatus());
         assertNull(report.getDoctor());
+        assertThat(output)
+                .contains("No verified doctor for report; it stays DRAFT")
+                .doesNotContain(specialtyCanary);
     }
 
     @Test

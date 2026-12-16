@@ -53,15 +53,13 @@ public class AdminNotificationListener {
                 sent++;
             } catch (RuntimeException failure) {
                 log.warn(
-                        "Could not tell administrator {} about doctor {} ({})",
-                        admin.getId(),
-                        event.doctorId(),
+                        "Could not email administrator notification about pending doctor"
+                                + " verification type={}",
                         failure.getClass().getSimpleName());
             }
         }
         log.info(
-                "Doctor {} awaits verification; {} of {} administrator(s) emailed",
-                event.doctorId(),
+                "Doctor verification pending; {} of {} administrator(s) emailed",
                 sent,
                 admins.size());
     }

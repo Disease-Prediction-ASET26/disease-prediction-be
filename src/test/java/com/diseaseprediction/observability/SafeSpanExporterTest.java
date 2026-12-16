@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 class SafeSpanExporterTest {
     @Test
@@ -69,11 +70,187 @@ class SafeSpanExporterTest {
         assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
         assertNull(span.getAttributes().get(AttributeKey.stringKey("db.statement")));
         assertNull(span.getAttributes().get(AttributeKey.stringKey("private.attribute")));
+        assertEquals(
+                "RuntimeException",
+                span.getAttributes().get(AttributeKey.stringKey("exception.type")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
         assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
         assertEquals("", span.getStatus().getDescription());
         assertTrue(span.getEvents().isEmpty());
         assertTrue(span.getLinks().isEmpty());
+        provider.close();
+    }
+
+    @Test
+    void retainsOnlySimpleExceptionTypeOnErrorSpans() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original = provider.get("test").spanBuilder("operation").startSpan();
+        original.addEvent(
+                "exception",
+                io.opentelemetry.api.common.Attributes.of(
+                        AttributeKey.stringKey("exception.type"),
+                        "com.example.Outer$SyntheticFailure",
+                        AttributeKey.stringKey("exception.message"),
+                        "private-canary-message",
+                        AttributeKey.stringKey("exception.stacktrace"),
+                        "private-canary-stack",
+                        AttributeKey.stringKey("cause"),
+                        "private-canary-cause"));
+        original.setStatus(StatusCode.ERROR, "private-canary-status-description");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals(
+                Set.of("exception.type"),
+                span.getAttributes().asMap().keySet().stream()
+                        .map(AttributeKey::getKey)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(
+                "SyntheticFailure",
+                span.getAttributes().get(AttributeKey.stringKey("exception.type")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        assertTrue(span.getEvents().isEmpty());
+        assertEquals("", span.getStatus().getDescription());
+        provider.close();
+    }
+
+    @Test
+    void dropsExceptionTypeFromNonErrorSpansAndRejectsMalformedTypes() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span nonError = provider.get("test").spanBuilder("operation").startSpan();
+        nonError.addEvent(
+                "exception",
+                io.opentelemetry.api.common.Attributes.of(
+                        AttributeKey.stringKey("exception.type"), "RuntimeException"));
+        nonError.end();
+
+        Span malformed = provider.get("test").spanBuilder("operation").startSpan();
+        malformed.addEvent(
+                "exception",
+                io.opentelemetry.api.common.Attributes.of(
+                        AttributeKey.stringKey("exception.type"), "RuntimeException private"));
+        malformed.setStatus(StatusCode.ERROR);
+        malformed.end();
+
+        assertTrue(destination.spans.get(0).getAttributes().isEmpty());
+        assertTrue(destination.spans.get(1).getAttributes().isEmpty());
+        provider.close();
+    }
+
+    @Test
+    void mapsMicrometerHttpTagsToCanonicalSafeAttributes() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("operation")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("method", "POST");
+        original.setAttribute("uri", "/api/invitations/lookup");
+        original.setAttribute("status", "400");
+        original.setAttribute("request.body", "private-canary");
+        original.setAttribute("url.full", "https://example.test/?private-canary");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("POST /api/invitations/lookup", span.getName());
+        assertEquals(
+                "POST", span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertEquals(
+                "/api/invitations/lookup",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertEquals(
+                400L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
+        assertEquals(
+                Set.of("http.request.method", "http.route", "http.response.status_code"),
+                span.getAttributes().asMap().keySet().stream()
+                        .map(AttributeKey::getKey)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("method")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("uri")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("status")));
+        provider.close();
+    }
+
+    @Test
+    void rejectsUnreviewedMicrometerRouteAndMalformedMethodOrStatus() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST /api/invitations/private-canary")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("method", "post");
+        original.setAttribute("uri", "/api/invitations/private-canary");
+        original.setAttribute("status", "400 private-canary");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("operation", span.getName());
+        assertTrue(span.getAttributes().isEmpty());
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void preservesOnlyStrictPseudonymousActorAttributes() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span valid = provider.get("test").spanBuilder("operation").startSpan();
+        valid.setAttribute("enduser.pseudo.id", "usr_0123456789abcdef0123456789abcdef");
+        valid.setAttribute("enduser.id", "e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8");
+        valid.setAttribute("enduser.email", "private-canary@example.test");
+        valid.end();
+
+        Span malformed = provider.get("test").spanBuilder("operation").startSpan();
+        malformed.setAttribute("enduser.pseudo.id", "usr_0123456789abcdef0123456789abcde!");
+        malformed.end();
+
+        SpanData safeSpan = destination.spans.get(0);
+        assertEquals(
+                Set.of("enduser.pseudo.id"),
+                safeSpan.getAttributes().asMap().keySet().stream()
+                        .map(AttributeKey::getKey)
+                        .collect(java.util.stream.Collectors.toSet()));
+        assertEquals(
+                "usr_0123456789abcdef0123456789abcdef",
+                safeSpan.getAttributes().get(AttributeKey.stringKey("enduser.pseudo.id")));
+        assertFalse(
+                safeSpan.getAttributes()
+                        .toString()
+                        .contains("e7862492-d056-4ac7-8dc6-7dfb3a5bb5d8"));
+        assertFalse(safeSpan.getAttributes().toString().contains("private-canary@example.test"));
+        assertTrue(destination.spans.get(1).getAttributes().isEmpty());
         provider.close();
     }
 
@@ -104,6 +281,59 @@ class SafeSpanExporterTest {
         assertNull(span.getAttributes().get(AttributeKey.stringKey("url.path")));
         assertNull(span.getAttributes().get(AttributeKey.stringKey("url.full")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void preservesReviewedHttpRouteWhenMethodIsInvalid() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span original =
+                provider.get("test")
+                        .spanBuilder("POST /api/assessments/private-canary-id")
+                        .setSpanKind(SpanKind.SERVER)
+                        .startSpan();
+        original.setAttribute("http.request.method", "POST private-canary");
+        original.setAttribute("http.route", "/api/assessments/{assessmentId}");
+        original.setAttribute("url.path", "/api/assessments/private-canary-id");
+        original.end();
+
+        SpanData span = destination.spans.getFirst();
+        assertEquals("/api/assessments/{assessmentId}", span.getName());
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("http.request.method")));
+        assertEquals(
+                "/api/assessments/{assessmentId}",
+                span.getAttributes().get(AttributeKey.stringKey("http.route")));
+        assertFalse(span.getAttributes().toString().contains("private-canary"));
+        provider.close();
+    }
+
+    @Test
+    void preservesOnlyExplicitlyApprovedBackendStageNames() {
+        CapturingExporter destination = new CapturingExporter();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(destination, "development")))
+                        .build();
+        Span approved =
+                provider.get("test").spanBuilder("assessment.persistence.create").startSpan();
+        approved.end();
+        Span unapproved =
+                provider.get("test")
+                        .spanBuilder("assessment.persistence.private-canary")
+                        .startSpan();
+        unapproved.end();
+
+        assertEquals("assessment.persistence.create", destination.spans.get(0).getName());
+        assertEquals("operation", destination.spans.get(1).getName());
+        assertTrue(destination.spans.stream().allMatch(span -> span.getAttributes().isEmpty()));
         provider.close();
     }
 
@@ -245,7 +475,7 @@ class SafeSpanExporterTest {
         assertEquals(
                 404L, span.getAttributes().get(AttributeKey.longKey("http.response.status_code")));
         assertFalse(span.getAttributes().toString().contains("private-canary"));
-        assertEquals("operation", span.getName());
+        assertEquals("/api/assessments", span.getName());
         provider.close();
     }
 

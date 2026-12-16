@@ -1,8 +1,8 @@
 package com.diseaseprediction.security.hanko;
 
 /**
- * Hanko could not confirm a session. The message never contains the session token, so it is safe to
- * log.
+ * Hanko could not confirm a session. Do not log the message or cause; use a fixed category and safe
+ * exception type.
  */
 public class IdentityProviderUnavailableException extends RuntimeException {
 

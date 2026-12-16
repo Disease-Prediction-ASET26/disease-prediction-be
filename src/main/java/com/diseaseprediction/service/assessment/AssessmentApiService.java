@@ -25,13 +25,24 @@ import com.diseaseprediction.service.assessment.AssessmentSnapshots.FollowUpStat
 import com.diseaseprediction.service.prediction.PredictionClient;
 import com.diseaseprediction.service.profile.ProfileService;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Orchestrates an assessment submitted over HTTP.
@@ -57,20 +68,86 @@ import java.util.UUID;
 @Service
 public class AssessmentApiService {
 
+    private static final String STAGE_METRIC = "disease_prediction_backend_stage_duration";
+    private static final String STAGE_FAILURE_METRIC = "disease_prediction_backend_stage_failures";
+    private static final Set<String> STAGES =
+            Set.of(
+                    "profile.lookup",
+                    "persistence.create",
+                    "persistence.read",
+                    "persistence.update",
+                    "persistence.list",
+                    "report.send");
+    private static final java.time.Duration[] STAGE_BUCKETS = {
+        java.time.Duration.ofMillis(10),
+        java.time.Duration.ofMillis(25),
+        java.time.Duration.ofMillis(50),
+        java.time.Duration.ofMillis(100),
+        java.time.Duration.ofMillis(250),
+        java.time.Duration.ofMillis(500),
+        java.time.Duration.ofSeconds(1),
+        java.time.Duration.ofSeconds(5)
+    };
+
     private final PredictionClient predictionClient;
     private final ProfileService profileService;
     private final AssessmentHistoryService history;
     private final AssessmentSnapshots snapshots;
+    private final Tracer tracer;
+    private final Map<String, Timer> stageTimers;
+    private final Map<String, Counter> stageFailureCounters;
 
+    @Autowired
     public AssessmentApiService(
             PredictionClient predictionClient,
             ProfileService profileService,
             AssessmentHistoryService history,
-            AssessmentSnapshots snapshots) {
+            AssessmentSnapshots snapshots,
+            ObjectProvider<Tracer> tracerProvider,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
         this.predictionClient = predictionClient;
         this.profileService = profileService;
         this.history = history;
         this.snapshots = snapshots;
+        this.tracer = tracerProvider == null ? null : tracerProvider.getIfAvailable();
+        MeterRegistry meterRegistry =
+                meterRegistryProvider == null ? null : meterRegistryProvider.getIfAvailable();
+        this.stageTimers =
+                meterRegistry == null
+                        ? Map.of()
+                        : STAGES.stream()
+                                .collect(
+                                        java.util.stream.Collectors.toUnmodifiableMap(
+                                                stage -> stage,
+                                                stage ->
+                                                        Timer.builder(STAGE_METRIC)
+                                                                .description(
+                                                                        "Backend assessment stage duration")
+                                                                .tag("stage", stage)
+                                                                .serviceLevelObjectives(
+                                                                        STAGE_BUCKETS)
+                                                                .register(meterRegistry)));
+        this.stageFailureCounters =
+                meterRegistry == null
+                        ? Map.of()
+                        : STAGES.stream()
+                                .collect(
+                                        java.util.stream.Collectors.toUnmodifiableMap(
+                                                stage -> stage,
+                                                stage ->
+                                                        Counter.builder(STAGE_FAILURE_METRIC)
+                                                                .description(
+                                                                        "Backend assessment stage failures")
+                                                                .tag("stage", stage)
+                                                                .register(meterRegistry)));
+    }
+
+    AssessmentApiService(
+            PredictionClient predictionClient,
+            ProfileService profileService,
+            AssessmentHistoryService history,
+            AssessmentSnapshots snapshots) {
+        this(predictionClient, profileService, history, snapshots, null, null);
     }
 
     /**
@@ -95,16 +172,21 @@ public class AssessmentApiService {
         }
         PredictionResult result =
                 predictionClient.predict(request.getFreeText(), request.getSymptomEntries());
+        Patient patient = observeStage("profile.lookup", this::currentPatient);
         StoredAssessment stored =
-                history.create(
-                        currentPatient().getId(),
-                        snapshots.write(
-                                new AssessmentInput(
-                                        request.getFreeText(), request.getSymptomEntries())),
-                        snapshots.write(FollowUpState.start(result)),
-                        0,
-                        snapshots.write(result),
-                        isFinal(result));
+                observeStage(
+                        "persistence.create",
+                        () ->
+                                history.create(
+                                        patient.getId(),
+                                        snapshots.write(
+                                                new AssessmentInput(
+                                                        request.getFreeText(),
+                                                        request.getSymptomEntries())),
+                                        snapshots.write(FollowUpState.start(result)),
+                                        0,
+                                        snapshots.write(result),
+                                        isFinal(result)));
         return response(stored.getId(), result);
     }
 
@@ -147,7 +229,8 @@ public class AssessmentApiService {
             throw ApiProblemException.invalidFollowup(
                     "A follow-up for a stored assessment needs an answer.");
         }
-        StoredAssessment stored = history.load(request.getAssessmentId());
+        StoredAssessment stored =
+                observeStage("persistence.read", () -> history.load(request.getAssessmentId()));
         if (stored.isCompleted()) {
             throw ApiProblemException.assessmentCompleted();
         }
@@ -161,12 +244,15 @@ public class AssessmentApiService {
                         state.confirmedSymptoms(),
                         state.deniedSymptoms(),
                         stored.getFollowUpRounds() + 1);
-        history.recordFollowUp(
-                stored.getId(),
-                stored.getVersion(),
-                snapshots.write(state.after(result)),
-                snapshots.write(result),
-                isFinal(result));
+        observeStage(
+                "persistence.update",
+                () ->
+                        history.recordFollowUp(
+                                stored.getId(),
+                                stored.getVersion(),
+                                snapshots.write(state.after(result)),
+                                snapshots.write(result),
+                                isFinal(result)));
         return response(stored.getId(), result);
     }
 
@@ -176,8 +262,10 @@ public class AssessmentApiService {
      */
     @AuditedAccess(action = AccessAction.READ, resource = ResourceType.ASSESSMENT)
     public List<AssessmentSummary> listAssessments() {
-        Patient patient = profileService.requirePatient();
-        return history.listFor(patient.getId()).stream().map(this::summary).toList();
+        Patient patient = observeStage("profile.lookup", profileService::requirePatient);
+        return observeStage("persistence.list", () -> history.listFor(patient.getId())).stream()
+                .map(this::summary)
+                .toList();
     }
 
     /**
@@ -191,8 +279,9 @@ public class AssessmentApiService {
             resourceId = "#assessmentId")
     @OwnedResource(resource = ResourceType.ASSESSMENT, id = "#assessmentId")
     public AssessmentDetail getAssessment(UUID assessmentId) {
-        profileService.requirePatient();
-        StoredAssessment stored = history.loadWithReport(assessmentId);
+        observeStage("profile.lookup", profileService::requirePatient);
+        StoredAssessment stored =
+                observeStage("persistence.read", () -> history.loadWithReport(assessmentId));
         AssessmentInput input = snapshots.readInput(stored.getInput());
         FollowUpState state = snapshots.readState(stored.getFollowUpState());
         StoredReport report = stored.getReport();
@@ -218,7 +307,7 @@ public class AssessmentApiService {
     @OwnedResource(resource = ResourceType.ASSESSMENT, id = "#assessmentId")
     @Transactional
     public ReportSummary sendAssessmentReport(UUID assessmentId) {
-        return reportSummary(history.sendReport(assessmentId));
+        return reportSummary(observeStage("report.send", () -> history.sendReport(assessmentId)));
     }
 
     /** The report as the patient reads it, including the doctor's response once reviewed. */
@@ -255,20 +344,54 @@ public class AssessmentApiService {
         PredictionResult result = predictionClient.predictFollowUp(confirmed, denied, roundsUsed);
         FollowUpState state =
                 new FollowUpState(confirmed, denied, answer == null ? List.of() : List.of(answer));
+        Patient patient = observeStage("profile.lookup", this::currentPatient);
+        int persistedRounds = Math.max(roundsUsed, 0);
         StoredAssessment stored =
-                history.create(
-                        currentPatient().getId(),
-                        snapshots.write(new AssessmentInput(null, List.of())),
-                        snapshots.write(state.after(result)),
-                        Math.max(roundsUsed, 0),
-                        snapshots.write(result),
-                        isFinal(result));
+                observeStage(
+                        "persistence.create",
+                        () ->
+                                history.create(
+                                        patient.getId(),
+                                        snapshots.write(new AssessmentInput(null, List.of())),
+                                        snapshots.write(state.after(result)),
+                                        persistedRounds,
+                                        snapshots.write(result),
+                                        isFinal(result)));
         return response(stored.getId(), result);
     }
 
     /** The consent guard has already checked that the caller is a consenting patient. */
     private Patient currentPatient() {
         return profileService.requireConsentingPatient();
+    }
+
+    private <T> T observeStage(String stage, Supplier<T> operation) {
+        if (!STAGES.contains(stage)) {
+            throw new IllegalArgumentException("Unknown assessment telemetry stage");
+        }
+        Timer timer = stageTimers.get(stage);
+        Counter failureCounter = stageFailureCounters.get(stage);
+        Span span =
+                tracer == null ? null : tracer.spanBuilder().name("assessment." + stage).start();
+        try (io.micrometer.tracing.Tracer.SpanInScope ignored =
+                span == null ? null : tracer.withSpan(span)) {
+            if (timer == null) {
+                return operation.get();
+            }
+            return timer.record(operation::get);
+        } catch (RuntimeException | Error failure) {
+            if (failureCounter != null) {
+                failureCounter.increment();
+            }
+            if (span != null) {
+                span.error(failure);
+            }
+            throw failure;
+        } finally {
+            if (span != null) {
+                span.end();
+            }
+        }
     }
 
     private AssessmentSummary summary(StoredAssessment stored) {
