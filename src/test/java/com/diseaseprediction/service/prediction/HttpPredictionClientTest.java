@@ -245,7 +245,10 @@ class HttpPredictionClientTest {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://prediction.test");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
         server.expect(requestTo("http://prediction.test/predict"))
-                .andRespond(withStatus(HttpStatus.UNPROCESSABLE_ENTITY));
+                .andRespond(
+                        withStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+                                .body("{\"detail\": \"input exceeds model limit\"}")
+                                .contentType(MediaType.APPLICATION_JSON));
 
         HttpPredictionClient client = new HttpPredictionClient(builder.build(), 5);
 
@@ -254,6 +257,10 @@ class HttpPredictionClientTest {
                         ResponseStatusException.class, () -> client.predict("cough", List.of()));
 
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, failure.getStatusCode());
+        assertEquals(
+                "The prediction service could not analyse this input. Shorten the description "
+                        + "or use the symptom list and try again.",
+                failure.getReason());
         server.verify();
     }
 

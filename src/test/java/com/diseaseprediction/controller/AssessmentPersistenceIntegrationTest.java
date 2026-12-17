@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -63,6 +64,21 @@ class AssessmentPersistenceIntegrationTest extends AuthenticatedApiTest {
     @Autowired private TransactionTemplate transactionTemplate;
 
     private final JsonMapper json = JsonMapper.builder().build();
+
+    @Test
+    void oversizedFreeTextIsRejectedBeforePrediction() throws Exception {
+        String token = onboard(TestTokens.token());
+        String payload = "{\"freeText\": \"" + "x".repeat(2_049) + "\"}";
+
+        perform(
+                        post("/api/assessments")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(payload),
+                        token)
+                .andExpect(status().isBadRequest());
+
+        verify(predictionClient, never()).predict(any(), any());
+    }
 
     @Test
     void anAssessmentIsStoredEncryptedWithADraftReport() throws Exception {

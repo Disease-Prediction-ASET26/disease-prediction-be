@@ -118,7 +118,11 @@ public class ProfileService {
     @AuditedAccess(action = AccessAction.UPDATE, resource = ResourceType.CONSENT)
     @Transactional
     public Profile recordConsent(ConsentRequest request) {
-        Patient patient = currentPatient();
+        AuthenticatedIdentity identity = requireVerifiedEmail(HttpStatus.FORBIDDEN);
+        Patient patient =
+                patientRepository
+                        .findByIdentityIdForUpdate(identity.subject())
+                        .orElseThrow(ApiProblemException::profileRequired);
         if (Boolean.TRUE.equals(request.getGranted())) {
             patient.giveConsent();
         } else {

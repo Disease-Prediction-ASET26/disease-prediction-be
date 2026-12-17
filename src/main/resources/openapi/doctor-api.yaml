@@ -26,8 +26,9 @@ paths:
         - DoctorInbox
       summary: List the reports routed to the signed-in doctor.
       description: >-
-        FR-D1. Returns every report sent to the signed-in specialist (status SENT, OPENED or
-        REVIEWED), newest first. Requires a verified doctor; the doctor is taken from the
+        FR-D1. Returns reports sent to the signed-in specialist (status SENT, OPENED or
+        REVIEWED) only while the patient account is active and the latest consent is granted.
+        Results are newest first. Requires a verified doctor; the doctor is taken from the
         session token.
       operationId: listDoctorReports
       responses:
@@ -56,7 +57,7 @@ paths:
       description: >-
         FR-D1. Returns the full report, including the patient's symptoms and the prediction
         result. Opening a SENT report moves it to OPENED. Only the doctor the report was routed
-        to can read it.
+        to can read it, while the patient account is active and the latest consent is granted.
       operationId: openDoctorReport
       parameters:
         - name: reportId
@@ -91,7 +92,8 @@ paths:
         FR-D1. The specialist records clinical notes for the patient and moves the report to
         REVIEWED. The notes flow back to the patient on their own assessment (two-way
         communication). A report must be OPENED or SENT first; a report already REVIEWED can be
-        re-reviewed to update the notes.
+        re-reviewed to update the notes. The patient account must be active and the latest consent
+        must be granted.
       operationId: reviewDoctorReport
       parameters:
         - name: reportId

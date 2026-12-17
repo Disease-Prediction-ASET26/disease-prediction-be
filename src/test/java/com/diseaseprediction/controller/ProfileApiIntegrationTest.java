@@ -26,8 +26,10 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Executors;
 
 /**
  * MDD Iteration 6, Step 5: first-login onboarding, consent, and the consent rule on assessments.
@@ -216,6 +218,30 @@ class ProfileApiIntegrationTest extends AuthenticatedApiTest {
         perform(consent(true), token)
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.consentGranted").value(true));
+    }
+
+    @Test
+    void concurrentConsentChangesKeepAUniqueHistoryOrder() throws Exception {
+        TestTokens session = TestTokens.token();
+        String token = session.build();
+        onboard(token);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var grant = executor.submit(() -> perform(consent(true), token).andReturn());
+            var revoke = executor.submit(() -> perform(consent(false), token).andReturn());
+            assertThat(grant.get().getResponse().getStatus()).isEqualTo(201);
+            assertThat(revoke.get().getResponse().getStatus()).isEqualTo(201);
+        }
+
+        UUID patientId =
+                userRepository.findByIdentityId(session.subjectValue()).orElseThrow().getId();
+        List<OffsetDateTime> timestamps =
+                new ArrayList<>(
+                        jdbcTemplate.queryForList(
+                                "SELECT recorded_at FROM consents WHERE patient_id = ?",
+                                OffsetDateTime.class,
+                                patientId));
+        assertThat(timestamps).hasSize(3).doesNotHaveDuplicates();
     }
 
     @Test

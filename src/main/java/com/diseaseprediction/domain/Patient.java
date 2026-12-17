@@ -13,7 +13,6 @@ import jakarta.persistence.OrderBy;
 import jakarta.persistence.PrimaryKeyJoinColumn;
 import jakarta.persistence.Table;
 
-import java.io.File;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -37,7 +36,7 @@ public class Patient extends User {
     @OneToMany(
             mappedBy = "patient",
             cascade = {CascadeType.PERSIST, CascadeType.MERGE})
-    @OrderBy("recordedAt ASC")
+    @OrderBy("recordedAt ASC, id ASC")
     private List<Consent> consents = new ArrayList<>();
 
     /** For JPA only. */
@@ -74,16 +73,4 @@ public class Patient extends User {
         consents.add(consent);
         return consent;
     }
-
-    public Assessment startAssessment() {
-        return null;
-    }
-
-    public void forwardReport(Report report, Doctor doctor) {}
-
-    public File exportData() {
-        return null;
-    }
-
-    public void deleteAccount() {}
 }

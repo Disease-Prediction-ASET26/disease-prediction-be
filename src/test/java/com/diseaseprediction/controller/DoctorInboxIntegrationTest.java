@@ -326,6 +326,41 @@ class DoctorInboxIntegrationTest extends AuthenticatedApiTest {
     }
 
     @Test
+    void withdrawingConsentHidesReportsFromTheDoctorAndBlocksReview() throws Exception {
+        TestTokens doctorSession = TestTokens.token().email("consent-doc@example.com", true);
+        createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");
+        String doctorToken = doctorSession.build();
+        when(predictionClient.predict(any(), any()))
+                .thenReturn(topPrediction("Hypertension", "Cardiology"));
+
+        String patientToken = onboardPatient(TestTokens.token());
+        UUID assessmentId = submitAssessment(patientToken);
+        sendReport(assessmentId, patientToken).andExpect(status().isOk());
+        UUID reportId = reportId(assessmentId);
+        perform(
+                        post("/api/me/consents")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"granted\": false}"),
+                        patientToken)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.consentGranted").value(false));
+
+        perform(get("/api/doctor/reports"), doctorToken)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+        perform(get("/api/doctor/reports/" + reportId), doctorToken)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type").value("urn:pocket-doc:problem:report-not-found"));
+        perform(
+                        post("/api/doctor/reports/" + reportId + "/review")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"clinicalNotes\": \"Notes\"}"),
+                        doctorToken)
+                .andExpect(status().isNotFound());
+        assertThat(reportStatus(assessmentId)).isEqualTo("SENT");
+    }
+
+    @Test
     void reviewingWithBlankNotesIsRejected() throws Exception {
         TestTokens doctorSession = TestTokens.token().email("doc2@example.com", true);
         createVerifiedDoctor(doctorSession.subjectValue(), "Cardiology");

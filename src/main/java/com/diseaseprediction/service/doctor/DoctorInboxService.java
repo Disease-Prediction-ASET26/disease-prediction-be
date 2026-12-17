@@ -59,7 +59,7 @@ public class DoctorInboxService {
     public List<DoctorReportSummary> listReports() {
         Doctor doctor = profileService.requireVerifiedDoctor();
         return reports
-                .findByDoctorIdAndAssessmentPatientStatusOrderByCreatedAtDesc(
+                .findByDoctorIdAndPatientStatusAndLatestConsentGranted(
                         doctor.getId(), AccountStatus.ACTIVE)
                 .stream()
                 .map(this::summary)
@@ -106,12 +106,12 @@ public class DoctorInboxService {
     }
 
     /**
-     * One report, only if routed to the signed-in verified doctor and its patient is active. A
-     * deactivated patient's report is a 404, like a foreign one.
+     * One report, only if routed to the signed-in verified doctor and its patient is active and has
+     * active consent. Hidden reports are a 404, like a foreign one.
      */
     private StoredReport load(UUID reportId) {
         Doctor doctor = profileService.requireVerifiedDoctor();
-        return reports.findByIdAndDoctorIdAndAssessmentPatientStatus(
+        return reports.findByIdAndDoctorIdAndPatientStatusAndLatestConsentGranted(
                         reportId, doctor.getId(), AccountStatus.ACTIVE)
                 .orElseThrow(ApiProblemException::reportNotFound);
     }

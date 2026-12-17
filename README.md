@@ -105,8 +105,11 @@ this repository on the host as described in [Tests and coverage](#tests-and-cove
 `PREDICTION_SERVICE_BASE_URL` (default `http://localhost:8000`) using
 `POST /predict`. The backend combines free text with checklist symptoms and
 their severity and duration, then maps the AI response to the frontend API
-contract. It requests the top five results. The HTTP client uses a 2-second
-connect timeout and a 90-second response timeout.
+contract. It requests the top five results. Requests allow up to 2,048 free-text
+characters, 50 symptom entries, and 64 characters per entry. The AI service
+rejects descriptions that exceed its 512-token model window instead of analysing
+only a truncated prefix. The HTTP client uses a 2-second connect timeout and a
+90-second response timeout.
 
 Red-flag assessments return immediately with `emergencyDetected: true` and no
 prediction result. If the service cannot recognise any symptom, the backend
