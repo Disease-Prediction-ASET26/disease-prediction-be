@@ -14,6 +14,11 @@ Needs **JDK 25**. Use the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows) —
 ./mvnw clean package       # build the runnable jar
 ```
 
+The Maven wrapper limits artifact downloads to two concurrent requests. It retries HTTP 429
+responses after 15 seconds, increasing the delay up to 60 seconds. When Maven Central sends a
+`Retry-After` header, Maven honors that delay. These settings apply to local, Docker, and CI builds
+that use `./mvnw`.
+
 ## Docker
 
 The backend needs PostgreSQL and a 32-byte Base64 `DATA_ENCRYPTION_KEY` to
@@ -143,6 +148,9 @@ are removed. Error spans may retain the exception's simple class name as
 exception event, then removes all events before export. It never exports the
 exception message, full stack, source file path, or method text. Unknown routes
 keep a generic span name.
+Sampled requests return the validated trace ID from that server span in the
+`X-Trace-Id` response header. The header is omitted for unsampled or invalid
+contexts; the backend does not echo a caller-supplied trace ID directly.
 After Hanko session validation and the account-status check, authenticated
 requests with a canonical UUID subject may include `enduser.pseudo.id` on the
 server span and in request-scoped log correlation. It is `usr_` plus a 128-bit

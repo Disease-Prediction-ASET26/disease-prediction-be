@@ -5,6 +5,7 @@ import com.diseaseprediction.security.TraceActorInterceptor;
 import io.micrometer.tracing.handler.TracingObservationHandler;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.trace.Span;
+import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Context;
@@ -81,6 +82,7 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
             HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
         RequestSpan requestSpan = requestSpan(request);
+        sampledTraceId(requestSpan).ifPresent(traceId -> response.setHeader("X-Trace-Id", traceId));
         RequestCompletion completion =
                 new RequestCompletion(request, response, System.nanoTime(), requestSpan);
         Scope spanScope =
@@ -134,6 +136,28 @@ final class RequestCompletionLoggingFilter extends OncePerRequestFilter {
                         .setParent(parent)
                         .startSpan();
         return RequestSpan.openTelemetry(span, true);
+    }
+
+    private static Optional<String> sampledTraceId(RequestSpan requestSpan) {
+        if (requestSpan.observationSpan() != null) {
+            io.micrometer.tracing.TraceContext context = requestSpan.observationSpan().context();
+            if (context == null || !Boolean.TRUE.equals(context.sampled())) {
+                return Optional.empty();
+            }
+            return validatedTraceId(context.traceId());
+        }
+
+        SpanContext context = requestSpan.openTelemetrySpan().getSpanContext();
+        if (!context.isValid() || !context.getTraceFlags().isSampled()) {
+            return Optional.empty();
+        }
+        return validatedTraceId(context.getTraceId());
+    }
+
+    private static Optional<String> validatedTraceId(String traceId) {
+        return traceId != null && TRACE_ID.matcher(traceId).matches() && !traceId.matches("0+")
+                ? Optional.of(traceId)
+                : Optional.empty();
     }
 
     private record RequestSpan(

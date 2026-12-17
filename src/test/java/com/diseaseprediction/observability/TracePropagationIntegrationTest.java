@@ -180,6 +180,9 @@ class TracePropagationIntegrationTest {
                 HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.discarding());
 
         assertEquals(400, response.statusCode());
+        assertEquals(
+                "0123456789abcdef0123456789abcdef",
+                response.headers().firstValue("X-Trace-Id").orElseThrow());
         assertTrue(SERVER_OBSERVATION_SEEN.get(), "Boot's servlet observation filter was active");
         var requestTimer =
                 meterRegistry
@@ -196,6 +199,7 @@ class TracePropagationIntegrationTest {
         synchronized (EXPORTS) {
             io.opentelemetry.proto.trace.v1.Span span =
                     findSpan(EXPORTS, "POST /api/invitations/lookup");
+            assertEquals("POST /api/invitations/lookup", span.getName());
             assertEquals(
                     io.opentelemetry.proto.trace.v1.Span.SpanKind.SPAN_KIND_SERVER, span.getKind());
             assertEquals(

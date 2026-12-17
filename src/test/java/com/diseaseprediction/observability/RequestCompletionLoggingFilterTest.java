@@ -300,6 +300,7 @@ class RequestCompletionLoggingFilterTest {
 
             assertThat(exported).hasSize(1);
             SpanData span = exported.getFirst();
+            assertThat(response.getHeader("X-Trace-Id")).isEqualTo(traceId);
             assertThat(span.getKind()).isEqualTo(SpanKind.SERVER);
             assertThat(span.getTraceId()).isEqualTo(traceId);
             assertThat(span.getParentSpanContext().getSpanId()).isEqualTo(parentSpanId);
@@ -350,6 +351,61 @@ class RequestCompletionLoggingFilterTest {
                     .doesNotContain(SUBJECT)
                     .doesNotContain("Authorization")
                     .doesNotContain("private exception");
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    void doesNotReturnAnUnsampledInboundTraceId() throws Exception {
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder().setSampler(Sampler.alwaysOff()).build();
+        OpenTelemetry openTelemetry =
+                OpenTelemetrySdk.builder().setTracerProvider(provider).build();
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(openTelemetry);
+        String inboundTraceId = "0123456789abcdef0123456789abcdef";
+        MockHttpServletRequest request = request("GET", "/api/assessments");
+        request.addHeader("traceparent", "00-" + inboundTraceId + "-0123456789abcdef-01");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        try {
+            tracedFilter.doFilter(request, response, (servletRequest, servletResponse) -> {});
+
+            assertThat(response.getHeader("X-Trace-Id")).isNull();
+        } finally {
+            provider.close();
+        }
+    }
+
+    @Test
+    void returnsTheSampledServerSpanIdInsteadOfAnArbitraryRequestHeader() throws Exception {
+        List<SpanData> exported = new CopyOnWriteArrayList<>();
+        SdkTracerProvider provider =
+                SdkTracerProvider.builder()
+                        .setSampler(Sampler.alwaysOn())
+                        .addSpanProcessor(
+                                SimpleSpanProcessor.create(
+                                        new SafeSpanExporter(
+                                                new CapturingExporter(exported), "development")))
+                        .build();
+        OpenTelemetry openTelemetry =
+                OpenTelemetrySdk.builder().setTracerProvider(provider).build();
+        RequestCompletionLoggingFilter tracedFilter =
+                new RequestCompletionLoggingFilter(openTelemetry);
+        MockHttpServletRequest request = request("GET", "/api/assessments");
+        request.addHeader("X-Trace-Id", SECRET);
+        request.addHeader("traceparent", "malformed-parent");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        try {
+            tracedFilter.doFilter(request, response, (servletRequest, servletResponse) -> {});
+
+            assertThat(exported).hasSize(1);
+            assertThat(response.getHeader("X-Trace-Id"))
+                    .matches("[0-9a-f]{32}")
+                    .isEqualTo(exported.getFirst().getTraceId())
+                    .isNotEqualTo(SECRET);
         } finally {
             provider.close();
         }

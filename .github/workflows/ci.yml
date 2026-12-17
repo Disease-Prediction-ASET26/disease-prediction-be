@@ -17,14 +17,9 @@ on:
   workflow_dispatch: {}
 permissions:
   contents: read
-env:
-  MAVEN_OPTS: >-
-    -Daether.connector.basic.downstreamThreads=2
-    -Daether.transport.http.retryHandler.interval=15000
-    -Daether.transport.http.retryHandler.intervalMax=60000
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: false
 jobs:
   changes:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
@@ -119,6 +114,9 @@ jobs:
         cache: maven
     - name: Check Java formatting and package
       run: bash mvnw -B -ntp spotless:check -DskipTests package
+    - name: Pre-resolve Surefire provider for downstream test jobs
+      if: ${{ needs.changes.outputs.unit_test == 'true' || needs.changes.outputs.integration_test == 'true' }}
+      run: bash mvnw -B -ntp -Dtest=TraceActorIdGeneratorTest -Dsurefire.failIfNoSpecifiedTests=true test
     - name: Archive resolved Maven artifacts for downstream jobs
       if: ${{ needs.changes.outputs.unit_test == 'true' || needs.changes.outputs.integration_test == 'true' }}
       run: tar -C "$HOME/.m2" -cf "$RUNNER_TEMP/backend-maven-repository.tar" repository
@@ -189,6 +187,25 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - name: Detect optional Docker Hub credentials
+      id: dockerhub-creds
+      env:
+        DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      run: |
+        if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+        elif [[ -z "$DOCKERHUB_USERNAME" && -z "$DOCKERHUB_TOKEN" ]]; then
+          echo "configured=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "::error::Set both DOCKERHUB_USERNAME and DOCKERHUB_TOKEN, or leave both unset."
+          exit 1
+        fi
+    - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      if: steps.dockerhub-creds.outputs.configured == 'true'
+      with:
+        username: ${{ secrets.DOCKERHUB_USERNAME }}
+        password: ${{ secrets.DOCKERHUB_TOKEN }}
     - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
       with:
         java-version: '25'
@@ -303,7 +320,7 @@ jobs:
     - integration-test
     - sonarqube
     - owasp
-    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@a65b68afb7c633b7fa814d12be4ac4b88081429a # automatic SemVer publisher
+    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@f898a6128273ef66230854975c30139d052cc9e7 # SemVer publisher with optional Docker Hub authentication
     permissions:
       contents: read
       packages: write
