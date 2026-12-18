@@ -89,6 +89,9 @@ full stack above.
 
 ### CI image versions
 
+Published CI images target Linux ARM64 for the Oracle deployment. For platform
+selection and how to restore AMD64, see the [shared CI image guide](https://github.com/Disease-Prediction-ASET26/disease-prediction-ci#container-images).
+
 The shared CI workflow reads the backend's SemVer release version from the root `<version>` in
 `pom.xml`. Keep it in strict `X.Y.Z` form, without Maven's `-SNAPSHOT` suffix. CI publishes
 `X.Y.Z` from `main`; bump the version before merging a change that needs a new production image.

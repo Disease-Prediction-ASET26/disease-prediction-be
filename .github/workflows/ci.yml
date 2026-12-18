@@ -305,27 +305,19 @@ jobs:
       build-artifact: backend-build
   containerize:
     name: containerize / scan
-    if: ${{ !cancelled() && ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name
-      == github.repository) && github.event.action != 'closed') && !contains(needs.*.result,
-      'failure') && !contains(needs.*.result, 'cancelled') && needs['workflow-lint'].result == 'success' && needs['secret-scan'].result == 'success' && needs.changes.outputs.containerize == 'true' && (needs.changes.outputs.lint != 'true' || needs.changes.outputs.build == 'true' || needs.lint.result == 'success') && needs.build.result == 'success' && (needs.changes.outputs.unit_test != 'true' || needs['unit-test'].result == 'success') && (needs.changes.outputs.integration_test != 'true' || needs['integration-test'].result == 'success') && (needs.changes.outputs.owasp != 'true' || needs.owasp.result == 'success') && (!(vars.SONAR_ENABLED
-      == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || needs.sonarqube.result
-      == 'success') }}
-    needs:
-    - changes
-    - workflow-lint
-    - secret-scan
-    - lint
-    - build
-    - unit-test
-    - integration-test
-    - sonarqube
-    - owasp
-    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@f898a6128273ef66230854975c30139d052cc9e7 # SemVer publisher with optional Docker Hub authentication
+    if: ${{ needs.changes.outputs.containerize == 'true' && needs.build.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.action != 'closed' }}
+    needs: [changes, build]
+    uses: Disease-Prediction-ASET26/disease-prediction-ci/.github/workflows/container.yml@f6a1a9b75b2a9ca0483a94e4d8019d27aa5314e6 # parallel image checks
     permissions:
+      actions: read
       contents: read
       packages: write
       pull-requests: read
     with:
+      # Add the other platform here when its deployment needs it.
+      architectures: arm64
+      ready-job: build
+      required-jobs: ${{ format('["workflow-lint","secret-scan / secret-scan","build"{0}{1}{2}{3}]', needs.changes.outputs.unit_test == 'true' && ',"unit-test"' || '', needs.changes.outputs.integration_test == 'true' && ',"integration-test"' || '', needs.changes.outputs.owasp == 'true' && ',"owasp / owasp"' || '', (vars.SONAR_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request') && ',"sonarqube"' || '') }}
       build-artifact: backend-container-jar
       dev-dockerfile: Dockerfile.dev
       production-dockerfile: Dockerfile.prod
