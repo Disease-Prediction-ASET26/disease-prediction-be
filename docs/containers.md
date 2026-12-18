@@ -51,6 +51,11 @@ you changed them. Stop the container with Ctrl+C. The database stays running unt
 connect an AI service and set `PREDICTION_SERVICE_BASE_URL` to its address on the same network, or
 use the full stack above.
 
+## CI image platforms
+
+CI publishes Linux ARM64 images for the Oracle deployment. To enable AMD64 again, follow the
+[CI image platform guide](https://github.com/Disease-Prediction-ASET26/disease-prediction-ci/blob/main/docs/images.md).
+
 ## Release versions
 
 CI calculates image versions from Conventional Commits. The Maven version is the initial seed. See
