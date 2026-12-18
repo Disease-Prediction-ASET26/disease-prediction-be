@@ -22,14 +22,14 @@ WORKDIR /app
 # Patch OS packages flagged by the image scan on the Alpine 3.24 base. The
 # explicit floors document the CVEs fixed and ensure the layer rebuilds when the
 # base image digest has not moved upstream:
-#   busybox/ssl_client >= 1.37.0-r32  CVE-2026-140044
+#   busybox/ssl_client >= 1.37.0-r35  CVE-2026-140044, CVE-2026-124747, CVE-2026-38754
 #   openssl (libssl3/libcrypto3) >= 3.5.10-r0  CVE-2026-107494, CVE-2026-124709
 RUN apk upgrade --no-cache \
     && apk add --no-cache --upgrade \
         libfontenc \
-        'busybox>=1.37.0-r32' \
-        'busybox-binsh>=1.37.0-r32' \
-        'ssl_client>=1.37.0-r32' \
+        'busybox>=1.37.0-r35' \
+        'busybox-binsh>=1.37.0-r35' \
+        'ssl_client>=1.37.0-r35' \
         'openssl>=3.5.10-r0' \
         'libssl3>=3.5.10-r0' \
         'libcrypto3>=3.5.10-r0' \
