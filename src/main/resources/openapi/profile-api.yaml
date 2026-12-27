@@ -280,6 +280,11 @@ components:
           description: True when the latest consent entry is a grant. Always false for non-patients.
         status:
           $ref: '#/components/schemas/AccountStatus'
+        clinic:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Public clinic name and address for doctors. Defaults to a fictional demo clinic when omitted.
         doctorVerified:
           type: boolean
           description: >-

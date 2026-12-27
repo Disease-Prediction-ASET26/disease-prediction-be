@@ -84,6 +84,8 @@ public class SecurityConfig {
                                                 "/api/assessments",
                                                 "/api/assessments/{assessmentId}/report/send")
                                         .hasRole("PATIENT")
+                                        .requestMatchers("/api/appointments", "/api/availability")
+                                        .hasRole("PATIENT")
                                         .requestMatchers("/api/doctor/**")
                                         .hasRole("DOCTOR")
                                         .requestMatchers("/api/admin/**")

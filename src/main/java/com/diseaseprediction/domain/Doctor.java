@@ -18,6 +18,16 @@ public class Doctor extends User {
     @Column(nullable = false, length = 100)
     private String specialty;
 
+    public static final String DEMO_CLINIC =
+            "Demo Clinic Copou, Strada Exemplu 1, Iași (fictional)";
+
+    @Column(nullable = false)
+    private String clinic;
+
+    public String getClinic() {
+        return clinic;
+    }
+
     @Column(name = "license_number", nullable = false, unique = true, length = 64)
     private String licenseNumber;
 
@@ -33,8 +43,19 @@ public class Doctor extends User {
             String fullName,
             String specialty,
             String licenseNumber) {
+        this(identityId, email, fullName, specialty, licenseNumber, DEMO_CLINIC);
+    }
+
+    public Doctor(
+            String identityId,
+            String email,
+            String fullName,
+            String specialty,
+            String licenseNumber,
+            String clinic) {
         super(UserRole.DOCTOR, identityId, email, fullName);
         this.specialty = specialty;
+        this.clinic = clinic;
         this.licenseNumber = licenseNumber;
     }
 
