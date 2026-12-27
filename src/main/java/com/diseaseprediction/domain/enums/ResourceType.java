@@ -6,6 +6,8 @@ public enum ResourceType {
     CONSENT,
     ASSESSMENT,
     REPORT,
+    SLOT,
+    APPOINTMENT,
     /** MDD Iteration 12c: an invitation for a doctor or an administrator. */
     INVITATION,
     /** MDD Iteration 12c: an account as managed by an administrator (status, verification). */

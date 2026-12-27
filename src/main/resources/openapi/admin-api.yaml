@@ -434,6 +434,11 @@ components:
           maxLength: 255
         role:
           $ref: '#/components/schemas/InvitationRole'
+        clinic:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Public clinic name and address for doctors. Defaults to a fictional demo clinic when omitted.
         specialty:
           $ref: '#/components/schemas/Specialty'
     Invitation:
@@ -456,6 +461,11 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/InvitationRole'
+        clinic:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Public clinic name and address for doctors. Defaults to a fictional demo clinic when omitted.
         specialty:
           $ref: '#/components/schemas/Specialty'
         status:
@@ -512,6 +522,11 @@ components:
           type: string
           format: date-time
           nullable: true
+        clinic:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Public clinic name and address for doctors. Defaults to a fictional demo clinic when omitted.
         specialty:
           type: string
           nullable: true

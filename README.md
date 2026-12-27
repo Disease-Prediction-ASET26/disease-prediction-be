@@ -19,6 +19,23 @@ responses after 15 seconds, increasing the delay up to 60 seconds. When Maven Ce
 `Retry-After` header, Maven honors that delay. These settings apply to local, Docker, and CI builds
 that use `./mvnw`.
 
+## Appointments
+
+Choose **Clinic** when inviting a doctor. Use a fictional Iași preset for testing or
+**Enter another clinic** for a real public name and address. The doctor inherits the invitation's
+clinic on acceptance. Each published slot stores its own address. No environment variable is needed.
+
+Flyway V11 and V12 assign existing doctors their most recent usable slot address or Demo Clinic Copou.
+The demo options are Copou, Centru and Păcurari. V12 keeps booked visits and custom addresses unchanged. Verify locations before real use.
+
+Verified doctors publish individual 30-minute slots in **Schedule**. Patients choose a week
+and specialty in **Appointments** and confirm with active consent. Times display in
+Europe/Bucharest. Booking never sends a report. Both roles can cancel before the visit starts.
+There are no email notices yet. Review changes in the calendar.
+
+See the [OpenAPI contract](src/main/resources/openapi/appointment-api.yaml) and run
+`./mvnw test -Dtest=AppointmentIntegrationTest` with Docker for the PostgreSQL booking tests.
+
 ## Docker
 
 The backend needs PostgreSQL and a 32-byte Base64 `DATA_ENCRYPTION_KEY` to

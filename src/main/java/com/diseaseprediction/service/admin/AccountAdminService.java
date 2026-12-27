@@ -88,6 +88,20 @@ public class AccountAdminService {
             throw ApiProblemException.invalidDeactivation(invalid.getMessage());
         }
         userRepository.saveAndFlush(target);
+        jdbcTemplate.update(
+                """
+            UPDATE appointment_slots SET withdrawn_at=now()
+            WHERE doctor_id=? AND starts_at>now() AND withdrawn_at IS NULL
+            """,
+                userId);
+        jdbcTemplate.update(
+                """
+            UPDATE appointments a SET cancelled_at=now(), cancelled_by='SYSTEM'
+            FROM appointment_slots s WHERE a.slot_id=s.id AND (s.doctor_id=? OR a.patient_id=?)
+            AND a.starts_at>now() AND a.cancelled_at IS NULL
+            """,
+                userId,
+                userId);
         if (target instanceof Doctor doctor) {
             handOnReports(doctor);
         }

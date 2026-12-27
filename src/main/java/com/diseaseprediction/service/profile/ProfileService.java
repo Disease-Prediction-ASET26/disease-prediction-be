@@ -219,7 +219,7 @@ public class ProfileService {
                     .consentGranted(patient.hasActiveConsent());
         }
         if (user instanceof Doctor doctor) {
-            profile.doctorVerified(doctor.isVerified());
+            profile.doctorVerified(doctor.isVerified()).clinic(doctor.getClinic());
         }
         return profile;
     }
