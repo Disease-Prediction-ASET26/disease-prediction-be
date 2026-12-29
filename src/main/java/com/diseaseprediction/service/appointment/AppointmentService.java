@@ -20,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -134,6 +135,23 @@ public class AppointmentService {
 
     public record Booking(CalendarEntry entry, boolean created) {}
 
+    private Optional<Booking> findPreviousBooking(UUID patient, UUID key, UUID slot) {
+        var previous =
+                db.queryForList(
+                        "SELECT id FROM appointments WHERE patient_id=? AND request_id=?",
+                        UUID.class,
+                        patient,
+                        key);
+        if (previous.isEmpty()) return Optional.empty();
+        var existing = queries.visit(previous.getFirst(), false);
+        if (!slot.equals(existing.getSlotId()))
+            throw new ApiProblemException(
+                    HttpStatus.CONFLICT,
+                    "request-reused",
+                    "This request already identifies another visit.");
+        return Optional.of(new Booking(existing, false));
+    }
+
     @AuditedAccess(action = AccessAction.CREATE, resource = ResourceType.APPOINTMENT)
     @RequiresActiveConsent
     public Booking book(BookingRequest request) {
@@ -161,21 +179,8 @@ public class AppointmentService {
                         "SELECT coalesce((SELECT granted FROM consents WHERE patient_id=? ORDER BY recorded_at DESC LIMIT 1), false)",
                         Boolean.class,
                         patient))) throw ApiProblemException.consentRequired(HttpStatus.FORBIDDEN);
-        var previous =
-                db.queryForList(
-                        "SELECT id FROM appointments WHERE patient_id=? AND request_id=?",
-                        UUID.class,
-                        patient,
-                        key);
-        if (!previous.isEmpty()) {
-            var existing = queries.visit(previous.getFirst(), false);
-            if (!slot.equals(existing.getSlotId()))
-                throw new ApiProblemException(
-                        HttpStatus.CONFLICT,
-                        "request-reused",
-                        "This request already identifies another visit.");
-            return new Booking(existing, false);
-        }
+        var previous = findPreviousBooking(patient, key, slot);
+        if (previous.isPresent()) return previous.get();
         var times =
                 db.queryForList(
                         """
