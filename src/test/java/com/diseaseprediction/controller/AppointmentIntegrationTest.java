@@ -181,6 +181,12 @@ class AppointmentIntegrationTest extends AuthenticatedApiTest {
         book(ana, slot, key)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.appointmentId").value(visit));
+        call(window("/api/appointments"), ana).andExpect(jsonPath("$.entries.length()").value(1));
+        String differentSlot =
+                field(publish(doctor(true)).andExpect(status().isCreated()), "slotId");
+        book(ana, differentSlot, key)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("request-reused"));
         book(other, slot, UUID.randomUUID()).andExpect(status().isConflict());
         call(window("/api/doctor/schedule"), doc)
                 .andExpect(jsonPath("$.entries[0].patientName").value("Ana Pop"));

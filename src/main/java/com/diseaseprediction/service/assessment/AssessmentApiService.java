@@ -1,5 +1,8 @@
 package com.diseaseprediction.service.assessment;
 
+import static com.diseaseprediction.service.assessment.AssessmentCompletionPolicy.isEmergency;
+import static com.diseaseprediction.service.assessment.AssessmentCompletionPolicy.isFinal;
+
 import com.diseaseprediction.api.model.AssessmentDetail;
 import com.diseaseprediction.api.model.AssessmentRequest;
 import com.diseaseprediction.api.model.AssessmentResponse;
@@ -9,7 +12,6 @@ import com.diseaseprediction.api.model.FollowupAnswer;
 import com.diseaseprediction.api.model.FollowupRequest;
 import com.diseaseprediction.api.model.PredictionResult;
 import com.diseaseprediction.api.model.ReportSummary;
-import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.Patient;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.domain.StoredReport;
@@ -222,14 +224,7 @@ public class AssessmentApiService {
         if (request.getAssessmentId() == null) {
             return continueStateless(request);
         }
-        FollowupAnswer answer = request.getAnswer();
-        if (answer == null
-                || answer.getSymptom() == null
-                || answer.getSymptom().isBlank()
-                || answer.getPresent() == null) {
-            throw ApiProblemException.invalidFollowup(
-                    "A follow-up for a stored assessment needs an answer.");
-        }
+        FollowupAnswer answer = requireStoredAnswer(request);
         StoredAssessment stored =
                 observeStage("persistence.read", () -> history.load(request.getAssessmentId()));
         if (stored.isCompleted()) {
@@ -322,6 +317,22 @@ public class AssessmentApiService {
                         report.getDoctor() == null ? null : report.getDoctor().getSpecialty())
                 .reviewedAt(report.getReviewedAt())
                 .clinicalNotes(report.getClinicalNotes());
+    }
+
+    private static FollowupAnswer requireStoredAnswer(FollowupRequest request) {
+        FollowupAnswer answer = request.getAnswer();
+        if (isIncompleteAnswer(answer)) {
+            throw ApiProblemException.invalidFollowup(
+                    "A follow-up for a stored assessment needs an answer.");
+        }
+        return answer;
+    }
+
+    private static boolean isIncompleteAnswer(FollowupAnswer answer) {
+        return answer == null
+                || answer.getSymptom() == null
+                || answer.getSymptom().isBlank()
+                || answer.getPresent() == null;
     }
 
     /** The pre-Iteration 7 loop: the client carries the symptom sets; stored as a new record. */
@@ -442,13 +453,6 @@ public class AssessmentApiService {
                 .result(result);
     }
 
-    /** No more questions: the service asked none, or an emergency ends the loop. */
-    private static boolean isFinal(PredictionResult result) {
-        return result == null
-                || !Boolean.TRUE.equals(result.getNeedsFollowUp())
-                || isEmergency(result);
-    }
-
     private static <T> List<T> nullToEmpty(List<T> list) {
         return list == null ? List.of() : list;
     }
@@ -468,10 +472,5 @@ public class AssessmentApiService {
                                                         && entry.getRawText() != null
                                                         && !entry.getRawText().isBlank());
         return hasText || hasEntries;
-    }
-
-    /** {@code emergencyDetected} is true exactly when the relayed urgency is EMERGENCY. */
-    private static boolean isEmergency(PredictionResult result) {
-        return result != null && result.getHighestUrgency() == Urgency.EMERGENCY;
     }
 }
