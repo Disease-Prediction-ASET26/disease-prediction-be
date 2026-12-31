@@ -64,6 +64,10 @@ public class ClientTelemetryService {
         String kind = textValue(payload, "kind");
         String errorType = textValue(payload, "error_type");
         String routeGroup = textValue(payload, "route_group");
+        // Missing, null and non-text values are null here, and Set.of(...).contains(null) throws.
+        if (kind == null || errorType == null || routeGroup == null) {
+            return false;
+        }
         boolean apiServerError = API_SERVER_ERROR_KIND.equals(kind);
         String failedTraceId = textValue(payload, "failed_trace_id");
         if (apiServerError) {

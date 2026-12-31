@@ -11,6 +11,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
@@ -186,6 +188,25 @@ class ClientTelemetryServiceTest {
                                                 + "\"failed_trace_id\":\""
                                                 + "a123456789abcdef0123456789abcdef\"}")))
                 .isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"kind\":null,\"error_type\":\"Error\",\"route_group\":\"PATIENT\"}",
+                "{\"kind\":1,\"error_type\":\"Error\",\"route_group\":\"PATIENT\"}",
+                "{\"kind\":\"browser_error\",\"error_type\":null,\"route_group\":\"PATIENT\"}",
+                "{\"kind\":\"browser_error\",\"error_type\":1,\"route_group\":\"PATIENT\"}",
+                "{\"kind\":\"browser_error\",\"error_type\":\"Error\",\"route_group\":null}",
+                "{\"kind\":\"browser_error\",\"error_type\":\"Error\",\"route_group\":1}",
+                "{\"kind\":\"api_server_error\",\"error_type\":\"UNKNOWN\",\"route_group\":null}"
+            })
+    void rejectsNullAndNonTextValues(String payload) throws Exception {
+        MeterRegistry registry = new SimpleMeterRegistry();
+        ClientTelemetryService service = new ClientTelemetryService(registry);
+
+        assertThat(service.accept(JsonMapper.builder().build().readTree(payload))).isFalse();
+        assertThat(registry.getMeters()).isEmpty();
     }
 
     @Test
