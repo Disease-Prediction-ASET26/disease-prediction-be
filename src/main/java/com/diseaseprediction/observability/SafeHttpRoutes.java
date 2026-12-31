@@ -15,6 +15,7 @@ final class SafeHttpRoutes {
                     "/api/invitations/lookup",
                     "/api/me/invitation",
                     "/api/doctor/slots",
+                    "/api/doctor/slots/batch",
                     "/api/doctor/slots/{slotId}",
                     "/api/doctor/schedule",
                     "/api/availability",
