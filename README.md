@@ -214,12 +214,13 @@ including requests that security rejects before MVC mapping. Unapproved paths us
 
 Authenticated clients may report `POST /api/telemetry/client-errors`. Existing
 reports use exactly `kind`, `error_type`, and `route_group`. API response errors
-use exactly those fields plus `failed_trace_id`, which must be a nonzero,
-lowercase 32-character trace ID; their `error_type` is `UNKNOWN`. Other extra
+use those fields plus an optional `failed_trace_id`, which must be a nonzero,
+lowercase 32-character trace ID when present and is omitted when the failed
+response had no valid one; their `error_type` is `UNKNOWN`. Other extra
 fields, misplaced trace IDs, and unknown values receive an empty 400 response.
 Accepted reports return 204. The backend logs only the fixed enum values, a
 validated actor pseudonym when available, and the API error's validated
-`failed_trace_id`. This ID links the browser report to the failed request log;
+`failed_trace_id` when sent. This ID links the browser report to the failed request log;
 the telemetry submission has its own trace. Uncaught React errors, browser
 errors, unhandled rejections, and API response errors log at ERROR; errors
 caught by a React boundary log at WARN; recoverable React errors log at INFO.
