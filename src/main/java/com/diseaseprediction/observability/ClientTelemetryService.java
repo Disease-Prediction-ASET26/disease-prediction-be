@@ -19,8 +19,8 @@ import java.util.regex.Pattern;
 public class ClientTelemetryService {
     private static final Logger LOG =
             LoggerFactory.getLogger("com.diseaseprediction.observability.client_error");
-    private static final Set<String> LEGACY_FIELDS = Set.of("kind", "error_type", "route_group");
-    private static final Set<String> API_SERVER_ERROR_FIELDS =
+    private static final Set<String> BASE_FIELDS = Set.of("kind", "error_type", "route_group");
+    private static final Set<String> LINKED_API_SERVER_ERROR_FIELDS =
             Set.of("kind", "error_type", "route_group", "failed_trace_id");
     private static final Set<String> LEGACY_KINDS =
             Set.of(
@@ -65,14 +65,17 @@ public class ClientTelemetryService {
         String errorType = textValue(payload, "error_type");
         String routeGroup = textValue(payload, "route_group");
         boolean apiServerError = API_SERVER_ERROR_KIND.equals(kind);
+        String failedTraceId = textValue(payload, "failed_trace_id");
         if (apiServerError) {
-            String failedTraceId = textValue(payload, "failed_trace_id");
-            if (!API_SERVER_ERROR_FIELDS.equals(fields)
-                    || !"UNKNOWN".equals(errorType)
-                    || !isSafeFailedTraceId(failedTraceId)) {
+            // Unsampled requests and gateway failures have no trace ID, so the field may be absent.
+            boolean validFields =
+                    BASE_FIELDS.equals(fields)
+                            || (LINKED_API_SERVER_ERROR_FIELDS.equals(fields)
+                                    && isSafeFailedTraceId(failedTraceId));
+            if (!validFields || !"UNKNOWN".equals(errorType)) {
                 return false;
             }
-        } else if (!LEGACY_FIELDS.equals(fields) || !LEGACY_KINDS.contains(kind)) {
+        } else if (!BASE_FIELDS.equals(fields) || !LEGACY_KINDS.contains(kind)) {
             return false;
         }
         if (!ERROR_TYPES.contains(errorType) || !ROUTE_GROUPS.contains(routeGroup)) {
@@ -88,11 +91,7 @@ public class ClientTelemetryService {
 
         String actor = safeActor(MDC.get("enduser.pseudo.id"));
         logClientError(
-                kind,
-                errorType,
-                routeGroup,
-                actor == null ? "unknown" : actor,
-                apiServerError ? textValue(payload, "failed_trace_id") : null);
+                kind, errorType, routeGroup, actor == null ? "unknown" : actor, failedTraceId);
         return true;
     }
 

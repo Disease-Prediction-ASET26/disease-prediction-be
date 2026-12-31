@@ -90,7 +90,6 @@ components:
         - kind
         - error_type
         - route_group
-        - failed_trace_id
       properties:
         kind:
           type: string
@@ -113,4 +112,6 @@ components:
         failed_trace_id:
           type: string
           pattern: '^(?!0{32}$)[0-9a-f]{32}$'
-          description: The W3C trace ID of the failed API request. It is logged for correlation and is not a metric label.
+          description: >-
+            The W3C trace ID of the failed API request, when its response carried a valid one.
+            Omit the field otherwise. It is logged for correlation and is not a metric label.

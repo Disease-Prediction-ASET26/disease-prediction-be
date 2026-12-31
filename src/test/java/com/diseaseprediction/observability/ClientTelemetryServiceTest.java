@@ -94,6 +94,47 @@ class ClientTelemetryServiceTest {
     }
 
     @Test
+    void acceptsApiServerErrorsWithoutAFailedTraceId() throws Exception {
+        Logger logger =
+                (Logger)
+                        LoggerFactory.getLogger("com.diseaseprediction.observability.client_error");
+        Level previousLevel = logger.getLevel();
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.setLevel(Level.DEBUG);
+        logger.addAppender(events);
+        MeterRegistry registry = new SimpleMeterRegistry();
+        ClientTelemetryService service = new ClientTelemetryService(registry);
+        JsonMapper json = JsonMapper.builder().build();
+
+        try {
+            assertThat(
+                            service.accept(
+                                    json.readTree(
+                                            "{\"kind\":\"api_server_error\","
+                                                    + "\"error_type\":\"UNKNOWN\","
+                                                    + "\"route_group\":\"PATIENT\"}")))
+                    .isTrue();
+            assertThat(events.list).hasSize(1);
+            assertThat(events.list.getFirst().getLevel()).isEqualTo(Level.ERROR);
+            assertThat(events.list.getFirst().getFormattedMessage())
+                    .isEqualTo(
+                            "Client error observed kind=api_server_error error_type=UNKNOWN "
+                                    + "route_group=PATIENT actor_id=unknown");
+            var counter =
+                    registry.find("disease_prediction_client_errors")
+                            .tags("kind", "api_server_error", "route_group", "PATIENT")
+                            .counter();
+            assertThat(counter).isNotNull();
+            assertThat(counter.count()).isEqualTo(1.0);
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+            logger.setLevel(previousLevel);
+        }
+    }
+
+    @Test
     void rejectsMalformedOrMisplacedFailedTraceIds() throws Exception {
         ClientTelemetryService service = new ClientTelemetryService(new SimpleMeterRegistry());
         JsonMapper json = JsonMapper.builder().build();
@@ -117,6 +158,14 @@ class ClientTelemetryServiceTest {
                                 json.readTree(
                                         "{\"kind\":\"api_server_error\","
                                                 + "\"error_type\":\"UNKNOWN\","
+                                                + "\"route_group\":\"PATIENT\","
+                                                + "\"failed_trace_id\":null}")))
+                .isFalse();
+        assertThat(
+                        service.accept(
+                                json.readTree(
+                                        "{\"kind\":\"api_server_error\","
+                                                + "\"error_type\":\"Error\","
                                                 + "\"route_group\":\"PATIENT\"}")))
                 .isFalse();
         assertThat(
