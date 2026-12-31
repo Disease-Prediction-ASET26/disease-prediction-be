@@ -4,6 +4,8 @@ import com.diseaseprediction.api.AppointmentsApi;
 import com.diseaseprediction.api.model.BookingRequest;
 import com.diseaseprediction.api.model.CalendarEntry;
 import com.diseaseprediction.api.model.PublishSlot;
+import com.diseaseprediction.api.model.PublishSlots;
+import com.diseaseprediction.api.model.PublishedSlots;
 import com.diseaseprediction.api.model.VisitCalendar;
 import com.diseaseprediction.service.appointment.AppointmentService;
 
@@ -24,6 +26,11 @@ public class AppointmentController implements AppointmentsApi {
     @Override
     public ResponseEntity<CalendarEntry> publishSlot(PublishSlot request) {
         return ResponseEntity.status(201).body(service.publish(request));
+    }
+
+    @Override
+    public ResponseEntity<PublishedSlots> publishSlots(PublishSlots request) {
+        return ResponseEntity.ok(service.publishBatch(request));
     }
 
     @Override

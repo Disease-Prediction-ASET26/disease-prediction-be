@@ -28,13 +28,17 @@ clinic on acceptance. Each published slot stores its own address. No environment
 Flyway V11 and V12 assign existing doctors their most recent usable slot address or Demo Clinic Copou.
 The demo options are Copou, Centru and Păcurari. V12 keeps booked visits and custom addresses unchanged. Verify locations before real use.
 
-Verified doctors publish individual 30-minute slots in **Schedule**. Patients choose a week
-and specialty in **Appointments** and confirm with active consent. Times display in
-Europe/Bucharest. Booking never sends a report. Both roles can cancel before the visit starts.
+Verified doctors publish 30-minute slots in **Schedule**, one at a time or a day together through
+`POST /api/doctor/slots/batch`. A batch holds up to 50 starts on one Bucharest date. Invalid input
+creates nothing. Existing slots, bookings and times the doctor closed are skipped and reported, so
+a retry is safe. List a closed time in `reopen` to publish it again.
+
+Patients choose a month and specialty in **Appointments** and confirm with active consent. Times
+display in Europe/Bucharest. Booking never sends a report. Both roles can cancel before the visit starts.
 There are no email notices yet. Review changes in the calendar.
 
 See the [OpenAPI contract](src/main/resources/openapi/appointment-api.yaml) and run
-`./mvnw test -Dtest=AppointmentIntegrationTest` with Docker for the PostgreSQL booking tests.
+`./mvnw test -Dtest=AppointmentIntegrationTest,BatchPublicationIntegrationTest` with Docker for the PostgreSQL booking tests.
 
 ## Docker
 

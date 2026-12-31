@@ -22,6 +22,31 @@ paths:
               schema: { $ref: '#/components/schemas/CalendarEntry' }
         default:
           description: Invalid input, access denied, missing record or booking conflict
+  /api/doctor/slots/batch:
+    post:
+      tags: [Appointments]
+      operationId: publishSlots
+      summary: Publish several slots of one clinic day together.
+      description: >-
+        Creates the missing slots in one transaction, for the signed-in verified doctor at their
+        assigned clinic. Invalid input rejects the whole batch (400 invalid-slots) and creates
+        nothing. For a valid batch, times that already have a slot are skipped and never changed,
+        so repeating a request creates no duplicates and leaves bookings alone. A time the doctor
+        closed earlier (withdrawn slot or cancelled visit) is skipped too, unless it is also
+        listed in reopen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishSlots' }
+      responses:
+        '200':
+          description: The batch was processed. Either list may be empty.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublishedSlots' }
+        default:
+          description: Invalid input or access denied
   /api/doctor/slots/{slotId}:
     delete:
       tags: [Appointments]
@@ -150,6 +175,44 @@ components:
       required: [startsAt]
       properties:
         startsAt: { type: string, format: date-time }
+    PublishSlots:
+      type: object
+      required: [startsAt]
+      properties:
+        startsAt:
+          type: array
+          description: >-
+            Distinct future starts on the hour or half hour, all on the same Europe/Bucharest
+            date. A clock-change day has up to 50.
+          minItems: 1
+          maxItems: 50
+          items: { type: string, format: date-time }
+        reopen:
+          type: array
+          description: The starts from startsAt that the doctor closed earlier and wants open again.
+          maxItems: 50
+          items: { type: string, format: date-time }
+    PublishedSlots:
+      type: object
+      required: [created, skipped]
+      properties:
+        created:
+          type: array
+          items: { $ref: '#/components/schemas/CalendarEntry' }
+        skipped:
+          type: array
+          items: { $ref: '#/components/schemas/SkippedSlot' }
+    SkippedSlot:
+      type: object
+      required: [startsAt, reason]
+      properties:
+        startsAt: { type: string, format: date-time }
+        reason:
+          type: string
+          description: >-
+            OPEN is already published, BOOKED has a confirmed visit, WITHDRAWN was closed earlier
+            and is not listed in reopen.
+          enum: [OPEN, BOOKED, WITHDRAWN]
     BookingRequest:
       type: object
       required: [slotId, requestId]
@@ -166,12 +229,21 @@ components:
         entries:
           type: array
           items: { $ref: '#/components/schemas/CalendarEntry' }
+        withdrawn:
+          type: array
+          description: >-
+            Only on the doctor's own schedule. Future times they closed that have no active slot.
+          items: { type: string, format: date-time }
     CalendarEntry:
       type: object
       required: [slotId, startsAt, doctorName, specialty, address]
       properties:
         slotId: { type: string, format: uuid }
         startsAt: { type: string, format: date-time }
+        doctorId:
+          type: string
+          format: uuid
+          description: Opaque and stable. Tells doctors with the same name apart.
         doctorName: { type: string }
         specialty: { type: string }
         address: { type: string }

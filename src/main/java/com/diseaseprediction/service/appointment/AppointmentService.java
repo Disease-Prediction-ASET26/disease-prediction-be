@@ -3,6 +3,9 @@ package com.diseaseprediction.service.appointment;
 import com.diseaseprediction.api.model.BookingRequest;
 import com.diseaseprediction.api.model.CalendarEntry;
 import com.diseaseprediction.api.model.PublishSlot;
+import com.diseaseprediction.api.model.PublishSlots;
+import com.diseaseprediction.api.model.PublishedSlots;
+import com.diseaseprediction.api.model.SkippedSlot;
 import com.diseaseprediction.api.model.VisitCalendar;
 import com.diseaseprediction.domain.Doctor;
 import com.diseaseprediction.domain.enums.AccessAction;
@@ -19,13 +22,24 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @Service
 @Transactional
 public class AppointmentService {
+    private static final ZoneId CLINIC_ZONE = ZoneId.of("Europe/Bucharest");
+    private static final int MAX_BATCH = 50;
+
     private final ProfileService profiles;
     private final CurrentUserService current;
     private final JdbcTemplate db;
@@ -61,7 +75,8 @@ public class AppointmentService {
         Doctor doctor = profiles.requireVerifiedDoctor();
         return calendar(from, to)
                 .clinic(doctor.getClinic())
-                .entries(queries.schedule(from, to, doctor.getId()));
+                .entries(queries.schedule(from, to, doctor.getId()))
+                .withdrawn(queries.withdrawn(from, to, doctor.getId()));
     }
 
     @AuditedAccess(action = AccessAction.READ, resource = ResourceType.APPOINTMENT)
@@ -86,12 +101,21 @@ public class AppointmentService {
         String clinic = doctor.getClinic();
         lockAccounts(doctor.getId(), doctor.getId());
         var start = request.getStartsAt();
-        if (start == null
-                || start.getNano() != 0
-                || start.toEpochSecond() % 1800 != 0
-                || !start.isAfter(OffsetDateTime.now()))
+        if (!isFutureSlot(start))
             throw new ApiProblemException(
                     HttpStatus.BAD_REQUEST, "invalid-slot", "Choose a future hour or half hour.");
+        return insert(doctor, clinic, start).orElseThrow(AppointmentService::unavailable);
+    }
+
+    private static boolean isFutureSlot(OffsetDateTime start) {
+        return start != null
+                && start.getNano() == 0
+                && start.toEpochSecond() % 1800 == 0
+                && start.isAfter(OffsetDateTime.now());
+    }
+
+    /** Empty when the doctor already has an active slot at this time. */
+    private Optional<CalendarEntry> insert(Doctor doctor, String clinic, OffsetDateTime start) {
         UUID id = UUID.randomUUID();
         if (db.update(
                         "INSERT INTO appointment_slots(id,doctor_id,starts_at,address) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
@@ -99,8 +123,60 @@ public class AppointmentService {
                         doctor.getId(),
                         start,
                         clinic)
-                == 0) throw unavailable();
-        return new CalendarEntry(id, start, doctor.getFullName(), doctor.getSpecialty(), clinic);
+                == 0) return Optional.empty();
+        return Optional.of(
+                new CalendarEntry(id, start, doctor.getFullName(), doctor.getSpecialty(), clinic)
+                        .doctorId(doctor.getId()));
+    }
+
+    /** Publishes the missing times of one clinic day. Existing slots and bookings never change. */
+    @AuditedAccess(action = AccessAction.CREATE, resource = ResourceType.SLOT)
+    public PublishedSlots publishBatch(PublishSlots request) {
+        Doctor doctor = profiles.requireVerifiedDoctor();
+        String clinic = doctor.getClinic();
+        Set<Instant> starts = clinicDay(request.getStartsAt());
+        Set<Instant> reopen = distinct(request.getReopen());
+        if (!starts.containsAll(reopen)) throw invalidSlots();
+        lockAccounts(doctor.getId(), doctor.getId());
+        Map<Instant, SkippedSlot.ReasonEnum> existing =
+                queries.lockTimes(doctor.getId(), starts.stream().toList());
+        var result = new PublishedSlots(new ArrayList<>(), new ArrayList<>());
+        for (Instant instant : starts) {
+            var start = instant.atOffset(ZoneOffset.UTC);
+            var reason = existing.get(instant);
+            if (reason == null
+                    || (reason == SkippedSlot.ReasonEnum.WITHDRAWN && reopen.contains(instant)))
+                result.addCreatedItem(
+                        insert(doctor, clinic, start).orElseThrow(AppointmentService::unavailable));
+            else result.addSkippedItem(new SkippedSlot(start, reason));
+        }
+        return result;
+    }
+
+    private static ApiProblemException invalidSlots() {
+        return new ApiProblemException(
+                HttpStatus.BAD_REQUEST,
+                "invalid-slots",
+                "Choose distinct future times on the hour or half hour, all on one day.");
+    }
+
+    private static Set<Instant> clinicDay(List<OffsetDateTime> times) {
+        var starts = distinct(times);
+        if (starts.isEmpty()
+                || !times.stream().allMatch(AppointmentService::isFutureSlot)
+                || starts.stream().map(i -> i.atZone(CLINIC_ZONE).toLocalDate()).distinct().count()
+                        != 1) throw invalidSlots();
+        return starts;
+    }
+
+    /** Compares instants, so one time written with two offsets counts as a duplicate. */
+    private static Set<Instant> distinct(List<OffsetDateTime> times) {
+        var instants = new TreeSet<Instant>();
+        if (times == null) return instants;
+        if (times.size() > MAX_BATCH) throw invalidSlots();
+        for (var time : times)
+            if (time == null || !instants.add(time.toInstant())) throw invalidSlots();
+        return instants;
     }
 
     @AuditedAccess(action = AccessAction.UPDATE, resource = ResourceType.SLOT, resourceId = "#id")

@@ -1,14 +1,21 @@
 package com.diseaseprediction.service.appointment;
 
 import com.diseaseprediction.api.model.CalendarEntry;
+import com.diseaseprediction.api.model.SkippedSlot;
 import com.diseaseprediction.domain.User;
 import com.diseaseprediction.repository.UserRepository;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -76,6 +83,59 @@ public class CalendarQueries {
                 doctor);
     }
 
+    /** Future times the doctor closed that have no active slot. */
+    public List<OffsetDateTime> withdrawn(OffsetDateTime from, OffsetDateTime to, UUID doctor) {
+        return db.queryForList(
+                "SELECT s.starts_at FROM appointment_slots s WHERE s.doctor_id=?"
+                        + RANGE
+                        + " AND s.starts_at>now() GROUP BY s.starts_at"
+                        + " HAVING bool_and(s.withdrawn_at IS NOT NULL) ORDER BY s.starts_at",
+                OffsetDateTime.class,
+                doctor,
+                from,
+                to);
+    }
+
+    /**
+     * Locks the doctor's slots at these times and says why each cannot simply be created. Locking
+     * first makes a withdrawal that is still committing visible, so a batch cannot reopen it. Times
+     * without any slot are absent.
+     */
+    public Map<Instant, SkippedSlot.ReasonEnum> lockTimes(UUID doctor, List<Instant> starts) {
+        var marks = String.join(",", Collections.nCopies(starts.size(), "?"));
+        var args = new ArrayList<Object>(List.of(doctor));
+        starts.forEach(start -> args.add(start.atOffset(ZoneOffset.UTC)));
+        var slots =
+                db.queryForList(
+                        "SELECT id FROM appointment_slots WHERE doctor_id=? AND starts_at IN ("
+                                + marks
+                                + ") ORDER BY id FOR UPDATE",
+                        UUID.class,
+                        args.toArray());
+        var reasons = new HashMap<Instant, SkippedSlot.ReasonEnum>();
+        if (slots.isEmpty()) return reasons;
+        // A new statement, so it reads what was committed while waiting for the locks.
+        db.query(
+                """
+            SELECT s.starts_at, bool_or(s.withdrawn_at IS NULL) AS active, bool_or(a.id IS NOT NULL) AS booked
+            FROM appointment_slots s
+            LEFT JOIN appointments a ON a.slot_id=s.id AND a.cancelled_at IS NULL
+            WHERE s.doctor_id=? AND s.starts_at IN (%s) GROUP BY s.starts_at
+            """
+                        .formatted(marks),
+                rs -> {
+                    reasons.put(
+                            rs.getObject("starts_at", OffsetDateTime.class).toInstant(),
+                            rs.getBoolean("booked")
+                                    ? SkippedSlot.ReasonEnum.BOOKED
+                                    : rs.getBoolean("active")
+                                            ? SkippedSlot.ReasonEnum.OPEN
+                                            : SkippedSlot.ReasonEnum.WITHDRAWN);
+                },
+                args.toArray());
+        return reasons;
+    }
+
     public CalendarEntry visit(UUID visit, boolean doctor) {
         return read(doctor, VISITS + " AND a.id=?", visit).getFirst();
     }
@@ -116,6 +176,7 @@ public class CalendarQueries {
                 .map(
                         r ->
                                 r.entry()
+                                        .doctorId(r.doctor())
                                         .doctorName(names.get(r.doctor()))
                                         .patientName(
                                                 r.patient() == null
