@@ -39,7 +39,7 @@
             Micrometer Prometheus registry. Revisit when the bundled jar changes.
             https://github.com/prometheus/prometheus/security/advisories/GHSA-8rm2-7qqf-34qm
         ]]></notes>
-        <filePath regex="true">.*[/\\]micrometer-registry-prometheus-1\.17\.4\.jar$</filePath>
+        <filePath regex="true">.*[/\\]micrometer-registry-prometheus-1\.(17\.4|18\.1)\.jar$</filePath>
         <cve>CVE-2026-42154</cve>
     </suppress>
     <suppress>
