@@ -18,6 +18,7 @@ import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.FollowupAnswer;
 import com.diseaseprediction.api.model.FollowupRequest;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.api.model.Urgency;
 import com.diseaseprediction.domain.Patient;
 import com.diseaseprediction.domain.StoredAssessment;
 import com.diseaseprediction.exception.ApiProblemException;
@@ -79,6 +80,23 @@ class AssessmentApiServicePersistenceTest {
                             problem -> assertThat(problem.getCode()).isEqualTo("invalid-followup"));
         }
         verify(history, never()).load(any());
+    }
+
+    @Test
+    void emergencyEndsStoredFollowUpEvenWhenAnotherQuestionIsRequested() {
+        StoredAssessment open = stored(new FollowUpState(List.of("cough"), null, null), false);
+        when(history.load(open.getId())).thenReturn(open);
+        when(prediction.predictFollowUp(anyList(), anyList(), anyInt()))
+                .thenReturn(
+                        new PredictionResult()
+                                .highestUrgency(Urgency.EMERGENCY)
+                                .needsFollowUp(true));
+
+        var response = service.continueAssessment(answer(open.getId(), "fever", false));
+
+        assertThat(response.getEmergencyDetected()).isTrue();
+        verify(prediction).predictFollowUp(List.of("cough"), List.of("fever"), 1);
+        verify(history).recordFollowUp(eq(open.getId()), anyLong(), any(), any(), eq(true));
     }
 
     @Test

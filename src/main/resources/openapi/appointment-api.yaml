@@ -1,0 +1,253 @@
+openapi: 3.0.3
+info:
+  title: Pocket Doc appointments
+  version: 1.0.0
+security:
+  - bearerAuth: []
+paths:
+  /api/doctor/slots:
+    post:
+      tags: [Appointments]
+      operationId: publishSlot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishSlot' }
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarEntry' }
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+  /api/doctor/slots/batch:
+    post:
+      tags: [Appointments]
+      operationId: publishSlots
+      summary: Publish several slots of one clinic day together.
+      description: >-
+        Creates the missing slots in one transaction, for the signed-in verified doctor at their
+        assigned clinic. Invalid input rejects the whole batch (400 invalid-slots) and creates
+        nothing. For a valid batch, times that already have a slot are skipped and never changed,
+        so repeating a request creates no duplicates and leaves bookings alone. A time the doctor
+        closed earlier (withdrawn slot or cancelled visit) is skipped too, unless it is also
+        listed in reopen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishSlots' }
+      responses:
+        '200':
+          description: The batch was processed. Either list may be empty.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublishedSlots' }
+        default:
+          description: Invalid input or access denied
+  /api/doctor/slots/{slotId}:
+    delete:
+      tags: [Appointments]
+      operationId: withdrawSlot
+      parameters:
+        - name: slotId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Success
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+  /api/doctor/schedule:
+    get:
+      tags: [Appointments]
+      operationId: doctorSchedule
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitCalendar' }
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+  /api/availability:
+    get:
+      tags: [Appointments]
+      operationId: availability
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: specialty
+          in: query
+          required: false
+          schema: { type: string, maxLength: 100 }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitCalendar' }
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+  /api/appointments:
+    get:
+      tags: [Appointments]
+      operationId: myAppointments
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitCalendar' }
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+    post:
+      tags: [Appointments]
+      operationId: bookAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingRequest' }
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarEntry' }
+        '200':
+          description: Previous booking for this request ID
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarEntry' }
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+  /api/appointments/{appointmentId}/cancel:
+    post:
+      tags: [Appointments]
+      operationId: cancelAppointment
+      parameters:
+        - name: appointmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CalendarEntry' }
+        default:
+          description: Invalid input, access denied, missing record or booking conflict
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  schemas:
+    PublishSlot:
+      type: object
+      required: [startsAt]
+      properties:
+        startsAt: { type: string, format: date-time }
+    PublishSlots:
+      type: object
+      required: [startsAt]
+      properties:
+        startsAt:
+          type: array
+          description: >-
+            Distinct future starts on the hour or half hour, all on the same Europe/Bucharest
+            date. A clock-change day has up to 50.
+          minItems: 1
+          maxItems: 50
+          items: { type: string, format: date-time }
+        reopen:
+          type: array
+          description: The starts from startsAt that the doctor closed earlier and wants open again.
+          maxItems: 50
+          items: { type: string, format: date-time }
+    PublishedSlots:
+      type: object
+      required: [created, skipped]
+      properties:
+        created:
+          type: array
+          items: { $ref: '#/components/schemas/CalendarEntry' }
+        skipped:
+          type: array
+          items: { $ref: '#/components/schemas/SkippedSlot' }
+    SkippedSlot:
+      type: object
+      required: [startsAt, reason]
+      properties:
+        startsAt: { type: string, format: date-time }
+        reason:
+          type: string
+          description: >-
+            OPEN is already published, BOOKED has a confirmed visit, WITHDRAWN was closed earlier
+            and is not listed in reopen.
+          enum: [OPEN, BOOKED, WITHDRAWN]
+    BookingRequest:
+      type: object
+      required: [slotId, requestId]
+      properties:
+        slotId: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+    VisitCalendar:
+      type: object
+      required: [entries]
+      properties:
+        clinic:
+          type: string
+          description: Assigned clinic for the signed-in doctor. Patient calendars use the address on each entry.
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/CalendarEntry' }
+        withdrawn:
+          type: array
+          description: >-
+            Only on the doctor's own schedule. Future times they closed that have no active slot.
+          items: { type: string, format: date-time }
+    CalendarEntry:
+      type: object
+      required: [slotId, startsAt, doctorName, specialty, address]
+      properties:
+        slotId: { type: string, format: uuid }
+        startsAt: { type: string, format: date-time }
+        doctorId:
+          type: string
+          format: uuid
+          description: Opaque and stable. Tells doctors with the same name apart.
+        doctorName: { type: string }
+        specialty: { type: string }
+        address: { type: string }
+        appointmentId: { type: string, format: uuid }
+        patientName: { type: string, description: Only on the owning doctor's schedule }
+        cancelledAt: { type: string, format: date-time }
+        cancelledBy: { type: string }

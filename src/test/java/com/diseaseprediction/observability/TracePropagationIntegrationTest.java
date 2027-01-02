@@ -556,6 +556,28 @@ class TracePropagationIntegrationTest {
                                             + pseudonym));
         }
 
+        // The exact payload the frontend sends when the failed response had no valid trace ID.
+        HttpResponse<String> unlinkedApiError =
+                HttpClient.newHttpClient()
+                        .send(
+                                HttpRequest.newBuilder(
+                                                URI.create(
+                                                        "http://127.0.0.1:"
+                                                                + applicationPort
+                                                                + route))
+                                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                                        .header("Content-Type", "application/json")
+                                        .POST(
+                                                HttpRequest.BodyPublishers.ofString(
+                                                        "{\"kind\":\"api_server_error\","
+                                                                + "\"error_type\":\"UNKNOWN\","
+                                                                + "\"route_group\":\"PATIENT\"}"))
+                                        .build(),
+                                HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, unlinkedApiError.statusCode());
+        assertTrue(unlinkedApiError.body().isEmpty());
+        assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
+
         String failedTraceId = "a123456789abcdef0123456789abcdef";
         synchronized (EXPORTS) {
             EXPORTS.clear();
@@ -588,7 +610,7 @@ class TracePropagationIntegrationTest {
                         .tags("kind", "api_server_error", "route_group", "PATIENT")
                         .counter();
         assertNotNull(apiErrorCounter);
-        assertEquals(1.0, apiErrorCounter.count());
+        assertEquals(2.0, apiErrorCounter.count());
         assertTrue(provider.forceFlush().join(10, TimeUnit.SECONDS).isSuccess());
         synchronized (EXPORTS) {
             var linkedTelemetrySpan = findSpan(EXPORTS, "POST " + route);

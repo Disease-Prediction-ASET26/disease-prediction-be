@@ -87,7 +87,9 @@ paths:
             account (urn:pocket-doc:problem:account-deactivated), or another role
             (urn:pocket-doc:problem:forbidden).
         '422':
-          description: The prediction service could not identify a supported symptom.
+          description: >-
+            The service could not analyse the input, no supported symptom was found, or the
+            description exceeded the model input limit.
         '502':
           description: The prediction service returned an invalid response or an error.
         '503':
@@ -147,7 +149,9 @@ paths:
             The assessment is already completed (urn:pocket-doc:problem:assessment-completed),
             or another answer was saved first (urn:pocket-doc:problem:assessment-conflict).
         '422':
-          description: The prediction service could not identify a supported symptom.
+          description: >-
+            The service could not analyse the input, no supported symptom was found, or the
+            description exceeded the model input limit.
         '502':
           description: The prediction service returned an invalid response or an error.
         '503':
@@ -244,9 +248,11 @@ components:
             browser-supplied id is never trusted as proof of ownership.
         freeText:
           type: string
-          description: Raw patient free-text description (may be blank).
+          maxLength: 2048
+          description: Raw patient free-text description (may be blank; up to 2,048 characters).
         symptomEntries:
           type: array
+          maxItems: 50
           description: Structured, severity-weighted symptom entries.
           items:
             $ref: '#/components/schemas/SymptomEntry'
@@ -259,7 +265,8 @@ components:
       properties:
         rawText:
           type: string
-          description: The raw symptom text as entered by the patient.
+          maxLength: 64
+          description: The raw symptom text as entered by the patient (up to 64 characters).
         severity:
           $ref: '#/components/schemas/Severity'
         durationDays:
@@ -304,6 +311,7 @@ components:
       properties:
         symptom:
           type: string
+          maxLength: 64
           description: Canonical symptom name the question was about.
         present:
           type: boolean
@@ -324,14 +332,18 @@ components:
             deniedSymptoms and roundsUsed are ignored and answer is required.
         confirmedSymptoms:
           type: array
+          maxItems: 41
           description: Canonical symptom names known present so far (original parse + every yes).
           items:
             type: string
+            maxLength: 64
         deniedSymptoms:
           type: array
+          maxItems: 41
           description: Canonical symptom names answered no so far, carried so they are not re-asked.
           items:
             type: string
+            maxLength: 64
         answer:
           $ref: '#/components/schemas/FollowupAnswer'
           nullable: true

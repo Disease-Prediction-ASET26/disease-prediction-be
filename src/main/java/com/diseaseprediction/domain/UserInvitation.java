@@ -52,6 +52,13 @@ public class UserInvitation {
     @Column(updatable = false, length = 100)
     private String specialty;
 
+    @Column(updatable = false)
+    private String clinic;
+
+    public String getClinic() {
+        return clinic;
+    }
+
     @Column(name = "token_hash", nullable = false, unique = true, length = 64)
     private String tokenHash;
 
@@ -94,6 +101,27 @@ public class UserInvitation {
             String specialty,
             UUID invitedBy,
             OffsetDateTime now) {
+        this(
+                email,
+                fullName,
+                role,
+                specialty,
+                invitedBy,
+                now,
+                role == UserRole.DOCTOR ? Doctor.DEMO_CLINIC : null);
+    }
+
+    public UserInvitation(
+            String email,
+            String fullName,
+            UserRole role,
+            String specialty,
+            UUID invitedBy,
+            OffsetDateTime now,
+            String clinic) {
+        if ((role == UserRole.DOCTOR) != (clinic != null) || (clinic != null && clinic.isBlank()))
+            throw new IllegalArgumentException("Only doctors need a clinic.");
+        this.clinic = clinic;
         if (role != UserRole.DOCTOR && role != UserRole.ADMIN) {
             throw new IllegalArgumentException("Only doctors and administrators are invited.");
         }

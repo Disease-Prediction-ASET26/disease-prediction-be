@@ -36,6 +36,7 @@ final class AdminViews {
         }
         if (user instanceof Doctor doctor) {
             view.specialty(doctor.getSpecialty())
+                    .clinic(doctor.getClinic())
                     .licenseNumber(doctor.getLicenseNumber())
                     .doctorVerified(doctor.isVerified());
         }

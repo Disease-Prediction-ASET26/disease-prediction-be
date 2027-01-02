@@ -69,12 +69,17 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
                 perform(
                                 post("/api/admin/invitations")
                                         .contentType(MediaType.APPLICATION_JSON)
-                                        .content(doctorInvite(email, "Cardiology")),
+                                        .content(
+                                                doctorInvite(email, "Cardiology")
+                                                        .replace(
+                                                                "}",
+                                                                ", \"clinic\": \"Test Clinic East, 2 Example Road\"}")),
                                 admin)
                         .andExpect(status().isCreated())
                         .andExpect(jsonPath("$.status").value("PENDING"))
                         .andExpect(jsonPath("$.role").value("DOCTOR"))
                         .andExpect(jsonPath("$.specialty").value("Cardiology"))
+                        .andExpect(jsonPath("$.clinic").value("Test Clinic East, 2 Example Road"))
                         .andExpect(jsonPath("$.token").doesNotExist())
                         .andReturn();
         UUID invitationId = idOf(created);
@@ -98,6 +103,7 @@ class InvitationIntegrationTest extends AuthenticatedApiTest {
                 .andExpect(jsonPath("$.role").value("DOCTOR"))
                 .andExpect(jsonPath("$.fullName").value("Dr Ana Ionescu"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.clinic").value("Test Clinic East, 2 Example Road"))
                 .andExpect(jsonPath("$.doctorVerified").value(false));
 
         // The doctor exists, unverified, with the invited specialty.

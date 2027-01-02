@@ -114,7 +114,8 @@ public class HttpPredictionClient implements PredictionClient {
             if (exception.getStatusCode().value() == HttpStatus.UNPROCESSABLE_ENTITY.value()) {
                 throw new ResponseStatusException(
                         HttpStatus.UNPROCESSABLE_ENTITY,
-                        "The prediction service could not identify a supported symptom.",
+                        "The prediction service could not analyse this input. Shorten the "
+                                + "description or use the symptom list and try again.",
                         exception);
             }
             throw new ResponseStatusException(

@@ -116,6 +116,17 @@ public class InvitationService {
         String email = validEmail(request.getEmail());
         String fullName = validName(request.getFullName());
         UserRole role = UserRole.valueOf(request.getRole().getValue());
+        String clinic = request.getClinic();
+        if (role == UserRole.ADMIN && clinic != null)
+            throw ApiProblemException.invalidInvitation("Administrators cannot have a clinic.");
+        if (role == UserRole.DOCTOR) {
+            clinic = clinic == null ? Doctor.DEMO_CLINIC : clinic.strip();
+            if (clinic.isEmpty()
+                    || clinic.length() > 255
+                    || clinic.chars().anyMatch(Character::isISOControl))
+                throw ApiProblemException.invalidInvitation(
+                        "Enter a public clinic name and address on one line.");
+        }
         String specialty =
                 request.getSpecialty() == null ? null : request.getSpecialty().getValue();
         if (role == UserRole.DOCTOR && specialty == null) {
@@ -137,7 +148,7 @@ public class InvitationService {
             invitations.saveAndFlush(pending.get());
         }
         UserInvitation invitation =
-                new UserInvitation(email, fullName, role, specialty, admin.getId(), now);
+                new UserInvitation(email, fullName, role, specialty, admin.getId(), now, clinic);
         return toApi(issue(invitation, now), now);
     }
 
@@ -351,7 +362,12 @@ public class InvitationService {
             throw ApiProblemException.licenseNumberTaken();
         }
         return new Doctor(
-                identity.subject(), identity.email(), fullName, invitation.getSpecialty(), license);
+                identity.subject(),
+                identity.email(),
+                fullName,
+                invitation.getSpecialty(),
+                license,
+                invitation.getClinic());
     }
 
     private UserInvitation pendingInvitation(UUID invitationId) {
@@ -401,6 +417,7 @@ public class InvitationService {
                 .email(invitation.getEmail())
                 .fullName(invitation.getFullName())
                 .role(InvitationRole.fromValue(invitation.getRole().name()))
+                .clinic(invitation.getClinic())
                 .specialty(
                         invitation.getSpecialty() == null
                                 ? null
