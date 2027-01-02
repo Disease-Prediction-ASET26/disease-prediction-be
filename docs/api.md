@@ -38,3 +38,9 @@ cancel an appointment.
 Use the appointment contract and [database migrations](../src/main/resources/db/migration/) for
 exact fields and constraints. The integration suites in [tests](../src/test/) cover booking,
 cancellation, and batch publication.
+
+## Administrator access audit
+
+Administrators can list and filter access events with `GET /api/admin/audit-events`. The resource
+types include availability slots and appointments as well as profiles, assessments, reports, and
+account administration. Reading the audit is recorded as an access event too.

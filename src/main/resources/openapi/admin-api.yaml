@@ -581,6 +581,8 @@ components:
         - CONSENT
         - ASSESSMENT
         - REPORT
+        - SLOT
+        - APPOINTMENT
         - INVITATION
         - USER_ACCOUNT
         - ACCESS_AUDIT
