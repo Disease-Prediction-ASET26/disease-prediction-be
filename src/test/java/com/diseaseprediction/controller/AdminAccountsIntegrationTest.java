@@ -10,8 +10,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.diseaseprediction.api.model.DiseasePrediction;
 import com.diseaseprediction.api.model.PredictionResult;
+import com.diseaseprediction.domain.AccessAuditEvent;
 import com.diseaseprediction.domain.Administrator;
 import com.diseaseprediction.domain.Doctor;
+import com.diseaseprediction.domain.enums.AccessAction;
+import com.diseaseprediction.domain.enums.AccessOutcome;
+import com.diseaseprediction.domain.enums.ResourceType;
+import com.diseaseprediction.domain.enums.UserRole;
+import com.diseaseprediction.repository.AccessAuditEventRepository;
 import com.diseaseprediction.repository.DoctorRepository;
 import com.diseaseprediction.repository.UserRepository;
 import com.diseaseprediction.security.AuthenticatedApiTest;
@@ -50,6 +56,7 @@ class AdminAccountsIntegrationTest extends AuthenticatedApiTest {
     @Autowired private UserRepository userRepository;
     @Autowired private DoctorRepository doctorRepository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private AccessAuditEventRepository auditEvents;
 
     private final JsonMapper json = JsonMapper.builder().build();
 
@@ -278,6 +285,39 @@ class AdminAccountsIntegrationTest extends AuthenticatedApiTest {
                 .andExpect(jsonPath("$.total").value(1));
         perform(get("/api/admin/audit-events?from=2999-01-01T00:00:00Z"), admin)
                 .andExpect(jsonPath("$.total").value(0));
+    }
+
+    @Test
+    void theAuditListsAndFiltersEveryRecordedResourceType() throws Exception {
+        TestTokens adminSession = TestTokens.token();
+        UUID adminId = createAdmin(adminSession);
+        String admin = adminSession.build();
+        for (ResourceType resource : ResourceType.values()) {
+            auditEvents.save(
+                    new AccessAuditEvent(
+                            adminId,
+                            UserRole.ADMIN,
+                            AccessAction.READ,
+                            resource,
+                            UUID.randomUUID(),
+                            AccessOutcome.ALLOWED,
+                            null));
+        }
+
+        // A single unknown type must not make the entire audit page fail.
+        perform(get("/api/admin/audit-events?actorUserId=" + adminId + "&size=100"), admin)
+                .andExpect(status().isOk());
+        for (ResourceType resource : ResourceType.values()) {
+            perform(
+                            get(
+                                    "/api/admin/audit-events?actorUserId="
+                                            + adminId
+                                            + "&resourceType="
+                                            + resource.name()),
+                            admin)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.items[0].resourceType").value(resource.name()));
+        }
     }
 
     @Test
