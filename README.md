@@ -19,9 +19,8 @@ each build.
 
 ## Quick start
 
-If you already have local Hanko data from version 3.1, follow the
-[local Hanko upgrade steps](docs/security.md#upgrade-an-existing-local-hanko-database) before
-starting the updated services.
+If you have local Hanko 3.1 data, back up the database and plan a signing-key migration before
+starting Hanko 3.2. Users must sign in again after the signing keys change.
 
 1. From this repository root, copy the example configuration:
 
