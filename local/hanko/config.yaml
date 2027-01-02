@@ -1,8 +1,8 @@
 # Local Hanko for development only (compose.yaml). Mirrors the dev instance in
 # disease-prediction-gitops (clusters/oracle/auth/hanko/development.yaml) where it matters for the
-# app: same Hanko version, email passcodes, session JWT returned in X-Auth-Token, 1 hour sessions.
+# app: email passcodes, session JWT returned in X-Auth-Token, and 1 hour sessions.
 # Differences: signup is on, origins are localhost, mail goes to Mailpit, no Google login.
-# The signing-key encryption key comes from SECRETS_KEYS (HANKO_SECRETS_KEY in .env).
+# The signing-key encryption key comes from SECRET_KEYS (HANKO_SECRETS_KEY in .env).
 database:
   host: hanko-db
   port: "5432"

@@ -19,6 +19,10 @@ each build.
 
 ## Quick start
 
+If you already have local Hanko data from version 3.1, follow the
+[local Hanko upgrade steps](docs/security.md#upgrade-an-existing-local-hanko-database) before
+starting the updated services.
+
 1. From this repository root, copy the example configuration:
 
    ```bash

@@ -50,7 +50,7 @@ assessment: another patient's id and an unknown id both get 404 `assessment-not-
 
 ### Local Hanko
 
-`docker compose up -d` also starts a local Hanko (v3.1.0, the version deployed in the cluster), its
+`docker compose up -d` also starts a local Hanko (v3.2.2), its
 own database, and [Mailpit](https://mailpit.axllent.org/), which catches the passcode emails. Set
 `HANKO_SECRETS_KEY` in `.env` first (`openssl rand -base64 32`).
 
@@ -63,7 +63,45 @@ The backend defaults match this local Hanko (issuer `http://localhost:8100`, aud
 `pocket-doc-local`), so `./mvnw spring-boot:run` needs no extra settings. Signup is enabled,
 passkeys work for `http://localhost:5173`, and Google login is not configured locally.
 `docker compose down -v` deletes all local Hanko users. The configuration is in
-`local/hanko/config.yaml`.
+`local/hanko/config.yaml`. Keep `HANKO_SECRETS_KEY` safe with the Hanko database backup.
+
+#### Upgrade an existing local Hanko database
+
+The previous local Compose file used `SECRETS_KEYS`, which did not override Hanko's top-level
+default key. That default is public and unsafe. The updated Compose file maps `HANKO_SECRETS_KEY`
+to `SECRET_KEYS`. Replace the old signing keys before starting the new version. This procedure
+keeps the existing local database volume and user IDs, but login is unavailable during the upgrade
+and existing tokens become invalid; users must sign in again. It is for the single-tenant local
+Compose database only. The production and development clusters require a separate upgrade; follow
+the [GitOps operations guides](https://github.com/Disease-Prediction-ASET26/disease-prediction-gitops/tree/main/docs).
+
+1. Stop local Hanko, then back up its database. The backup contains sensitive account data. Store
+   it in a safe location outside this repository and retain it with the old configuration.
+
+   ```bash
+   docker compose stop hanko
+   umask 077
+   docker compose exec -T hanko-db pg_dump -U hanko -d hanko -Fc > /secure/path/hanko-before-upgrade.dump
+   ```
+
+2. Confirm that the backup is complete and restorable before proceeding. Ensure
+   `HANKO_SECRETS_KEY` in `.env` is a private, random key generated with `openssl rand -base64 32`.
+   Run the migration, then replace the old signing keys. No Hanko server may be running while the
+   key table is reset. This command deletes all local Hanko signing keys, not users.
+
+   ```bash
+   docker compose run --rm --no-deps hanko-migrate
+   docker compose exec -T hanko-db psql -v ON_ERROR_STOP=1 -U hanko -d hanko \
+     -c 'TRUNCATE TABLE jwks RESTART IDENTITY'
+   docker compose up -d hanko
+   ```
+
+3. Check `http://localhost:8100/.well-known/jwks.json` and sign in with an existing user. Restart
+   the local backend to clear cached signing keys. If the upgrade fails, stop Hanko and restore the
+   database backup along with its matching previous configuration and key; do not delete the volume.
+
+Do not change `HANKO_SECRETS_KEY` on a database with existing signing keys without a planned key
+rotation. Replacing it alone makes Hanko unable to decrypt those keys.
 
 To use another Hanko instance, set these variables. Deployment values are maintained in the
 [GitOps operations guides](https://github.com/Disease-Prediction-ASET26/disease-prediction-gitops/tree/main/docs).
