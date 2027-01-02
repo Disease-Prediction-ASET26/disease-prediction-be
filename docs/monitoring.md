@@ -28,5 +28,5 @@ Restore the normal log level after the check. The monitors record operation, sta
 metadata. Keep patient data out of new messages.
 
 The
-[lab report](https://github.com/Disease-Prediction-ASET26/disease-prediction-docs/tree/main/organizatorial/mop)
+[lab report](https://github.com/Disease-Prediction-ASET26/disease-prediction-docs/blob/main/organizatorial/mop.md)
 explains the safety properties and instrumentation.

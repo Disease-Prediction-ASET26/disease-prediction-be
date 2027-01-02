@@ -66,7 +66,7 @@ passkeys work for `http://localhost:5173`, and Google login is not configured lo
 `local/hanko/config.yaml`.
 
 To use another Hanko instance, set these variables. Deployment values are maintained in the
-[GitOps operations guides](https://github.com/Disease-Prediction-ASET26/disease-prediction-gitops/tree/main/docs/operations).
+[GitOps operations guides](https://github.com/Disease-Prediction-ASET26/disease-prediction-gitops/tree/main/docs).
 
 | Variable                  | Local default                                 |
 | ------------------------- | --------------------------------------------- |
